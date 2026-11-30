@@ -69,7 +69,9 @@ export class ChatStore {
     private pausedUntil = 0;
     private nextSyncAt = 0;
     private scheduled = false;
-    private watched = new Map<string, {target: ChatTarget; count: number}>();
+    // A visit starts when a conversation becomes watched; leaving and returning starts a new one.
+    private watched = new Map<string, {target: ChatTarget; count: number; visit: number}>();
+    private visits = 0;
     private readQueue = new Map<string, {target: ChatTarget; id: string}>();
     private dismissedDialogs = new Map<string, string>();
     private timer: number;
@@ -146,7 +148,7 @@ export class ChatStore {
     }
     watch(target: ChatTarget) {
         const key = keyOf(target), entry = this.watched.get(key);
-        this.watched.set(key, {target, count: (entry?.count ?? 0) + 1});
+        this.watched.set(key, {target, count: (entry?.count ?? 0) + 1, visit: entry?.visit ?? ++this.visits});
         this.nextSyncAt = 0;
         return () => {
             const entry = this.watched.get(key);
@@ -159,6 +161,14 @@ export class ChatStore {
         const latest = maxID(this.dialogs.find((d) => d.userId === userId)?.latestId ?? "0", c.messages[c.messages.length - 1]?.id ?? c.cursor);
         this.dismissedDialogs.set(userId, latest);
     }
+    // The server reads a channel chat only to its current members, and the current channel is
+    // always watched. A read started during a visit that has since ended (paced in the queue or
+    // in flight when the user moved on) is answered "only for members of the current channel":
+    // it says nothing about that chat.
+    private left(target: ChatTarget, visit: number | undefined) {
+        return target.kind === "channel" && visit !== undefined && this.watched.get(keyOf(target))?.visit !== visit;
+    }
+    private visitOf(target: ChatTarget) { return this.watched.get(keyOf(target))?.visit; }
     shouldOpenDialog(dialog: ChatDialogDTO) { return dialog.unread > 0 && compare(dialog.latestId, this.dismissedDialogs.get(dialog.userId) ?? "0") > 0; }
     // Dialogs stay on the five-second cycle; an announced change refreshes conversations only.
     private async reconcile(conversationsOnly = false) {
@@ -227,8 +237,11 @@ export class ChatStore {
         // A pin is a user action like a reaction and shares its lane.
         const reaction = operation === "react" || operation === "pin", userAction = reaction || operation === "send";
         const epoch = this.epoch, signal = this.lifecycle.signal;
+        // A channel read waiting its turn is dropped once the user leaves the channel.
+        const read = operation === "history" || operation === "changes" || operation === "pins";
+        const visit = target ? this.visitOf(target) : undefined;
         const check = () => {
-            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted) throw new Error(errorCode("chat-session-ended"));
+            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted || (read && target && this.left(target, visit))) throw new Error(errorCode("chat-session-ended"));
         };
         const run = async () => {
             check();
@@ -295,7 +308,7 @@ export class ChatStore {
         const key = keyOf(target);
         if (this.busy.has(key)) return;
         const c = this.conversation(target);
-        const epoch = this.epoch;
+        const epoch = this.epoch, visit = this.visitOf(target);
         // A poll over loaded history is invisible unless it finds something.
         const quiet = background && c.loaded && !older;
         const before = quiet ? visibleState(c) : "";
@@ -328,7 +341,8 @@ export class ChatStore {
             }
             c.error = "";
         } catch (e) {
-            if (!this.disposed && epoch === this.epoch) {
+            // An unloaded channel left mid-load reloads on the next visit; an error now would greet it.
+            if (!this.disposed && epoch === this.epoch && !this.left(target, visit)) {
                 if (!background || !c.loaded) c.error = chatError(e);
                 else this.invalidate();
             }
@@ -535,7 +549,7 @@ export class ChatStore {
         const c = this.conversation(target), key = keyOf(target);
         if (c.messages.some((m) => m.id === id)) return true;
         if (this.busy.has(key) || this.disposed || !this.connected) return false;
-        const epoch = this.epoch;
+        const epoch = this.epoch, visit = this.visitOf(target);
         this.busy.add(key); c.loading = true; this.notify();
         try {
             const before = await this.request("history", target, {cursor: (BigInt(id) + 1n).toString()});
@@ -552,7 +566,7 @@ export class ChatStore {
             c.error = "";
             return true;
         } catch (e) {
-            if (!this.disposed && epoch === this.epoch) c.error = chatError(e);
+            if (!this.disposed && epoch === this.epoch && !this.left(target, visit)) c.error = chatError(e);
             return false;
         } finally {
             c.loading = false; this.busy.delete(key);
