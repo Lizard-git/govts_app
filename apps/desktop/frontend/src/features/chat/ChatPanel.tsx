@@ -73,8 +73,10 @@ const ChatMessageRow = memo(function ChatMessageRow({message, own, active, conne
     </article>;
 });
 
-export function ChatPanel({store, target, title, active, connected, online, localName}: {
-    store: ChatStore; target: ChatTarget; title: string; active: boolean; connected: boolean; online?: boolean;     localName: string;
+export function ChatPanel({store, target, title, active, connected, online, localName, onBack}: {
+    store: ChatStore; target: ChatTarget; title: string; active: boolean; connected: boolean; online?: boolean; localName: string;
+    // Shown as a back arrow in a direct conversation opened from the list.
+    onBack?: () => void;
 }) {
     const {m, htmlLang} = useLocale();
     const tasks = useTransfers(store.context, connected, active);
@@ -275,7 +277,7 @@ export function ChatPanel({store, target, title, active, connected, online, loca
         onDragOver={(e) => {if (canDropFiles && e.dataTransfer.types.includes("Files")) e.preventDefault();}}
         onDrop={(e) => {e.preventDefault(); if (canDropFiles) void addFiles([...e.dataTransfer.files]);}}
         onPaste={(e) => {const files = [...e.clipboardData.files]; if(files.length && caps && connected) {e.preventDefault(); void addFiles(files);}}}>
-        {target.kind === "direct" && <header className="chat-heading"><strong>{title}</strong><span>{online ? m.chat.online : m.chat.offline}</span></header>}
+        {target.kind === "direct" && <header className="chat-heading">{onBack && <button className="chat-back" type="button" aria-label={m.channels.backToDialogs} title={m.channels.backToDialogs} onClick={onBack}><Icon name="arrowLeft"/></button>}<strong title={title}>{title}</strong><span>{online ? m.chat.online : m.chat.offline}</span></header>}
         {active && <PinnedMessages store={store} target={target} pinned={pins} connected={connected} onReveal={(id) => void revealMessage(id)} onCopy={copyMessage}/>}
         {c.error && <div className="chat-error" role="alert">{errorText(c.error, m)}<button onClick={() => void store.sync(target)} disabled={!connected || c.loading}>{m.chat.retry}</button></div>}
         {messageError && <div className="chat-error" role="alert">{messageError}</div>}

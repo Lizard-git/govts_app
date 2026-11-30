@@ -20,6 +20,7 @@ import {ConnectionStatsPopup} from "./features/connection/ConnectionStatsPopup";
 import {ServerSwitcher} from "./features/connection/ServerSwitcher";
 import {WindowControls} from "./components/WindowControls";
 import {ChatPanel} from "./features/chat/ChatPanel";
+import {DialogList} from "./features/chat/DialogList";
 import {ChatStore} from "./features/chat/chatStore";
 import {channelMuted, channelNotificationScope, messagePreview, setChannelMuted, useMutedChannels} from "./features/chat/channelNotifications";
 import {useWorkspaceResize} from "./components/useWorkspaceResize";
@@ -34,8 +35,9 @@ import {ChannelTree} from "./features/channels/ChannelTree";
 import {SettingsOverlay} from "./features/settings/SettingsOverlay";
 import {SettingsPage} from "./features/settings/SettingsPage";
 
-const contentTabs = ["chat", "events"] as const;
-type ContentTab = typeof contentTabs[number] | `direct:${string}`;
+// Conversations first; the event log is a service tab, set apart at the end.
+const contentTabs = ["chat", "dialogs", "events"] as const;
+type ContentTab = typeof contentTabs[number];
 type DirectChat = {userId: string; displayName: string};
 
 const emptyView: ClientViewDTO = {
@@ -118,7 +120,8 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     const [view, setView] = useState<ClientViewDTO>(emptyView);
     const [page, setPage] = useState<Page>("channels");
     const [contentTab, setContentTab] = useState<ContentTab>("chat");
-    const [directChats, setDirectChats] = useState<DirectChat[]>([]);
+    // The direct conversation open inside the "dialogs" tab; null shows the list of conversations.
+    const [directChat, setDirectChat] = useState<DirectChat | null>(null);
     const [chatStore, setChatStore] = useState<ChatStore | null>(null);
     const chatStoreRef = useRef<ChatStore | null>(null);
     // The handler outlives renders, so it reads the current names from here.
@@ -126,7 +129,7 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     noticeRef.current = {channels: view.channels, scope: channelNotificationScope(view.chatContext), m};
     useEffect(() => {
         if (view.userId === "0" || view.connectionStatus !== "connected") return;
-        if (chatStoreRef.current?.context === view.chatContext) return;
+        if (chatStoreRef.current?.context === view.chatContext && !chatStoreRef.current.isDisposed) return;
         chatStoreRef.current?.dispose();
         const store = new ChatStore(view.chatContext, view.userId);
         store.setMessageReceivedHandler((messages) => {
@@ -139,9 +142,12 @@ function MainApp({appearance, setTheme, updateAppearance}: {
             void desktopAPI.messageReceived(title, messagePreview(latest, m.chat.pinAttachment)).catch(() => undefined);
         });
         chatStoreRef.current = store;
-        setChatStore(store); setDirectChats([]); setContentTab("chat");
+        setChatStore(store); setDirectChat(null); setContentTab("chat");
     }, [view.chatContext, view.userId, view.connectionStatus]);
-    useEffect(() => () => chatStoreRef.current?.dispose(), []);
+    // React may run this cleanup and then the effects again without unmounting (a hot
+    // reload in development): the effect above must then build a new store, not keep
+    // using the disposed one, whose requests never reach Go.
+    useEffect(() => () => { chatStoreRef.current?.dispose(); chatStoreRef.current = null; }, []);
     // Someone else entering the local channel raises the message popup while
     // the window is out of focus, unless the channel's notifications are off.
     // The first view of a channel, a reconnect or a move of our own sets the
@@ -243,7 +249,7 @@ function MainApp({appearance, setTheme, updateAppearance}: {
 
     const clearEvents = useCallback(() => {
         setEvents([]);
-        setDirectChats([]);
+        setDirectChat(null);
         chatStoreRef.current?.dispose(); chatStoreRef.current = null; setChatStore(null);
         setContentTab("chat");
         lastSequence.current = "0";
@@ -382,7 +388,7 @@ function MainApp({appearance, setTheme, updateAppearance}: {
                               await desktopAPI.reconnectServer(address);
                               rememberServerAddress(address);
                           })}
-                          sharing={sharing} onError={setActionError} contentTab={contentTab} setContentTab={setContentTab} directChats={directChats} setDirectChats={setDirectChats} chatStore={chatStore}/>
+                          sharing={sharing} onError={setActionError} contentTab={contentTab} setContentTab={setContentTab} directChat={directChat} setDirectChat={setDirectChat} chatStore={chatStore}/>
             </>}
         </main>
         {page === "admin" && adminAvailable && <SettingsOverlay onClose={closeSettings} label={m.admin.title} closeLabel={m.admin.close}>
@@ -412,7 +418,7 @@ function WakeNotice({until, now, label}: {until: number; now: number; label: str
     </div>;
 }
 
-function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onReconnect, onWake, contentTab, setContentTab, directChats, setDirectChats, chatStore, refreshingServers, onRefreshServers, stageBackdrop, onPageChange}: {
+function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onReconnect, onWake, contentTab, setContentTab, directChat, setDirectChat, chatStore, refreshingServers, onRefreshServers, stageBackdrop, onPageChange}: {
     onPageChange: (page: Page) => void;
     screenMedia: ScreenMediaController;
     refreshingServers: boolean;
@@ -426,8 +432,8 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
     onError: (message: string) => void;
     contentTab: ContentTab;
     setContentTab: Dispatch<SetStateAction<ContentTab>>;
-    directChats: DirectChat[];
-    setDirectChats: Dispatch<SetStateAction<DirectChat[]>>;
+    directChat: DirectChat | null;
+    setDirectChat: Dispatch<SetStateAction<DirectChat | null>>;
     chatStore: ChatStore | null;
     stageBackdrop: StageBackdrop;
 }) {
@@ -441,15 +447,7 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
     const [, refreshChats] = useReducer((n: number) => n + 1, 0);
     useEffect(() => chatStore?.subscribe(refreshChats), [chatStore]);
     const dialogs = chatStore?.dialogs ?? [];
-    useEffect(() => {
-        setDirectChats((current) => {
-            const next = [...current];
-            for (const d of dialogs) {
-                if (chatStore?.shouldOpenDialog(d) && !next.some((chat) => chat.userId === d.userId) && next.length < 16) next.push({userId: d.userId, displayName: d.displayName});
-            }
-            return next.length === current.length ? current : next;
-        });
-    }, [dialogs, setDirectChats, chatStore]);
+    const dialogUnread = dialogs.reduce((sum, d) => sum + d.unread, 0);
     useEffect(() => {
         if (!chatStore || view.connectionStatus !== "connected" || view.channelId === "0") return;
         return chatStore.watch({kind: "channel", id: view.channelId});
@@ -461,28 +459,16 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
     const [channelQuery, setChannelQuery] = useState("");
     const channelStreams = (view.screenStreams ?? []).filter((stream) => stream.channelId === view.channelId);
     const hasScreens = channelStreams.length > 0;
-    const allTabs: ContentTab[] = [...contentTabs, ...directChats.map((chat): ContentTab => `direct:${chat.userId}`)];
+    // A conversation opens in place of the list; the back button or the tab itself returns to it.
     const openDirect = (userId: string, displayName: string) => {
         if (!chatStore || userId === "0" || userId === chatStore.userId) return;
-        if (directChats.length >= 16 && !directChats.some((chat) => chat.userId === userId)) { onError(errorCode("direct-chat-limit")); return; }
-        setDirectChats((current) => current.some((chat) => chat.userId === userId) ? current :
-            [...current, {userId, displayName}]);
-        const tab: ContentTab = `direct:${userId}`;
-        setContentTab(tab);
-        requestAnimationFrame(() => {
-            const element = document.getElementById(`${tab}-tab`);
-            element?.focus();
-            element?.scrollIntoView({block: "nearest", inline: "nearest"});
-        });
+        setDirectChat({userId, displayName});
+        setContentTab("dialogs");
     };
     const openMessage = (participant: ParticipantDTO) => openDirect(participant.userId ?? "0", participant.displayName);
-    const closeMessage = (userId: string) => {
-        chatStore?.dismissDialog(userId);
-        const tab: ContentTab = `direct:${userId}`;
-        const next = contentTab === tab ? allTabs[Math.max(0, allTabs.indexOf(tab) - 1)] : contentTab;
-        setDirectChats((current) => current.filter((chat) => chat.userId !== userId));
-        setContentTab(next);
-        requestAnimationFrame(() => document.getElementById(`${next}-tab`)?.focus());
+    const backToDialogs = () => {
+        setDirectChat(null);
+        requestAnimationFrame(() => document.getElementById("dialogs-tab")?.focus());
     };
     const infoVisible = showInfo && Boolean(selected) && view.connectionStatus === "connected";
     const noticeScope = channelNotificationScope(view.chatContext);
@@ -549,31 +535,23 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
                         if ((event.target as HTMLElement).getAttribute("role") !== "tab") return;
                         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                         event.preventDefault();
-                        const index = allTabs.indexOf(contentTab);
-                        const next = event.key === "Home" ? allTabs[0] : event.key === "End" ? allTabs[allTabs.length - 1] : allTabs[(index + (event.key === "ArrowRight" ? 1 : -1) + allTabs.length) % allTabs.length];
+                        const index = contentTabs.indexOf(contentTab);
+                        const next = event.key === "Home" ? contentTabs[0] : event.key === "End" ? contentTabs[contentTabs.length - 1] : contentTabs[(index + (event.key === "ArrowRight" ? 1 : -1) + contentTabs.length) % contentTabs.length];
                         setContentTab(next);
                         document.getElementById(`${next}-tab`)?.focus();
                     }}>
                         <div className="workspace-primary-tabs" role="presentation">
-                        <button id="chat-tab" role="tab" tabIndex={contentTab === "chat" ? 0 : -1} aria-selected={contentTab === "chat"} aria-controls="chat-panel" onClick={() => setContentTab("chat")}><Icon name="chat"/>{m.channels.chat}{chatStore && chatChannelID !== "0" && chatStore.conversation({kind: "channel", id: chatChannelID}).unread > 0 && <span className="count-badge">{chatStore.conversation({kind: "channel", id: chatChannelID}).unread}</span>}</button>
-                        <button id="events-tab" role="tab" tabIndex={contentTab === "events" ? 0 : -1} aria-selected={contentTab === "events"} aria-controls="events-panel" onClick={() => setContentTab("events")}>{m.channels.events}</button>
+                        <button id="chat-tab" role="tab" tabIndex={contentTab === "chat" ? 0 : -1} aria-selected={contentTab === "chat"} aria-controls="chat-panel" title={m.channels.chatLong} onClick={() => setContentTab("chat")}><Icon name="chat"/><span className="tab-label tab-label-long">{m.channels.chatLong}</span><span className="tab-label tab-label-short">{m.channels.chat}</span>{chatStore && chatChannelID !== "0" && chatStore.conversation({kind: "channel", id: chatChannelID}).unread > 0 && <span className="count-badge">{chatStore.conversation({kind: "channel", id: chatChannelID}).unread}</span>}</button>
+                        <button id="dialogs-tab" role="tab" tabIndex={contentTab === "dialogs" ? 0 : -1} aria-selected={contentTab === "dialogs"} aria-controls="dialogs-panel" title={m.channels.dialogs} onClick={() => { if (contentTab === "dialogs") setDirectChat(null); else setContentTab("dialogs"); }}><Icon name="mail"/><span className="tab-label tab-label-long">{m.channels.dialogs}</span><span className="tab-label tab-label-short">{m.channels.dialogsShort}</span>{dialogUnread > 0 && <span className="count-badge">{dialogUnread > 999 ? "999+" : dialogUnread}</span>}</button>
+                        <span className="tab-separator" aria-hidden="true"/>
+                        <button id="events-tab" className="service-tab" role="tab" tabIndex={contentTab === "events" ? 0 : -1} aria-selected={contentTab === "events"} aria-controls="events-panel" aria-label={m.channels.events} title={m.channels.events} onClick={() => setContentTab("events")}><Icon name="history"/><span className="tab-label">{m.channels.events}</span></button>
                         </div>
-                        {directChats.length > 0 && <div className="workspace-direct-tabs" role="presentation">
-                        {directChats.map((chat) => {
-                            const tab: ContentTab = `direct:${chat.userId}`;
-                            const dialog = dialogs.find((d) => d.userId === chat.userId);
-                            const name = participants.find((participant) => participant.userId === chat.userId)?.displayName ?? dialog?.displayName ?? chat.displayName;
-                            return <div className="direct-tab" role="presentation" key={chat.userId} data-active={contentTab === tab}>
-                                <button id={`${tab}-tab`} role="tab" tabIndex={contentTab === tab ? 0 : -1} aria-selected={contentTab === tab} aria-controls={`${tab}-panel`} title={name} onClick={() => setContentTab(tab)}><span>{name}</span>{!!dialog?.unread && <span className="count-badge">{dialog.unread}</span>}</button>
-                                <button className="close-chat-tab" type="button" aria-label={m.channels.closeDirect(name)} title={m.channels.closeTab} onClick={() => closeMessage(chat.userId)}>×</button>
-                            </div>;
-                        })}</div>}
                     </div>
                     <div id="chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden={contentTab !== "chat"}>{chatStore && chatChannelID !== "0" ? <ChatPanel key={chatChannelID} store={chatStore} localName={localChatName} target={{kind: "channel", id: chatChannelID}} title={m.channels.channelChat(channels.find((c) => c.id === chatChannelID)?.name ?? "")} active={contentTab === "chat" && !infoVisible} connected={view.connectionStatus === "connected" && view.channelId === chatChannelID}/> : <div className="chat-placeholder">{m.channels.waitingChannel}</div>}</div>
                     <div id="events-panel" role="tabpanel" aria-labelledby="events-tab" hidden={contentTab !== "events"}><EventPanel events={events} active={contentTab === "events" && !infoVisible}/></div>
-                    {directChats.map((chat) => <div key={chat.userId} id={`direct:${chat.userId}-panel`} role="tabpanel" aria-labelledby={`direct:${chat.userId}-tab`} hidden={contentTab !== `direct:${chat.userId}`}>
-                        {chatStore && <ChatPanel store={chatStore} localName={localChatName} target={{kind: "direct", id: chat.userId}} title={m.channels.direct(participants.find((participant) => participant.userId === chat.userId)?.displayName ?? dialogs.find((d) => d.userId === chat.userId)?.displayName ?? chat.displayName)} online={participants.some((p) => p.userId === chat.userId)} active={contentTab === `direct:${chat.userId}` && !infoVisible} connected={view.connectionStatus === "connected"}/>}
-                    </div>)}
+                    <div id="dialogs-panel" role="tabpanel" aria-labelledby="dialogs-tab" hidden={contentTab !== "dialogs"}>{chatStore && (directChat
+                        ? <ChatPanel key={directChat.userId} store={chatStore} localName={localChatName} target={{kind: "direct", id: directChat.userId}} title={m.channels.direct(participants.find((participant) => participant.userId === directChat.userId)?.displayName ?? dialogs.find((d) => d.userId === directChat.userId)?.displayName ?? directChat.displayName)} online={participants.some((p) => p.userId === directChat.userId)} active={contentTab === "dialogs" && !infoVisible} connected={view.connectionStatus === "connected"} onBack={backToDialogs}/>
+                        : <DialogList store={chatStore} participants={participants} active={contentTab === "dialogs" && !infoVisible} connected={view.connectionStatus === "connected"} onOpen={openDirect}/>)}</div>
                 </section> : <section id="server-content-pane" className="channel-content"><div className="chat-placeholder">{m.channels.waitingChannel}</div></section>}
             {infoVisible && selected && <section id="channel-info-pane" className="panel channel-detail">{selected ? <><div className="channel-info-heading"><span>{m.channels.info}</span><button aria-label={m.channels.closeInfo} onClick={() => setShowInfo(false)}>×</button></div>
                 <h2>{selected.name}</h2>

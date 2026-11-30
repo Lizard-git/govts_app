@@ -156,19 +156,6 @@ describe("session lifecycle", () => {
         expect(store.conversation(direct).messages).toEqual([]);
         expect(store.conversation(direct).loading).toBe(false);
     });
-    it("does not reopen dismissed tabs on remount or reconnect, but opens for a newer message", () => {
-        const d = {userId: "2", displayName: "bob", latestId: "9", readId: "0", unread: 2};
-        store.dialogs = [d]; store.dismissDialog("2");
-        const unwatch = store.watch(direct); unwatch(); store.watch(direct);
-        store.setConnected(false); store.setConnected(true);
-        expect(store.shouldOpenDialog({...d})).toBe(false);
-        expect(store.shouldOpenDialog({...d, latestId: "10"})).toBe(true);
-    });
-    it("does not reopen a dismissed tab for a stale catalog response", () => {
-        store.conversation(direct).messages = [message(10)];
-        store.dismissDialog("2");
-        expect(store.shouldOpenDialog({userId: "2", displayName: "bob", latestId: "9", readId: "0", unread: 1})).toBe(false);
-    });
 });
 
 describe("request scheduler", () => {
@@ -272,5 +259,93 @@ describe("received message handler", () => {
         sync = store.sync(channel, false, true);
         await vi.advanceTimersByTimeAsync(1000); await sync;
         expect(received).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("direct messages found by the dialog list", () => {
+    const dialog = (latestId: string, unread = 1) => ({userId: "2", displayName: "bob", latestId, readId: "0", unread});
+    const refresh = async () => { const done = store.refreshDialogs(); await vi.advanceTimersByTimeAsync(3000); await done; };
+    it("announces a new message of a closed conversation once, but nothing from the first pass", async () => {
+        const received = vi.fn();
+        store.setMessageReceivedHandler(received);
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("5")]}));
+        await refresh();
+        expect(received).not.toHaveBeenCalled();
+        expect(chat).toHaveBeenCalledTimes(1);
+
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("7", 2)]}));
+        chat.mockResolvedValueOnce(page({messages: [message(7), message(6, "1"), message(5)]}));
+        await refresh();
+        expect(chat.mock.calls[2][0]).toMatchObject({operation: "history", kind: "direct", targetId: "2", cursor: "0"});
+        expect(received).toHaveBeenCalledTimes(1);
+        expect(received.mock.calls[0][0].map((m: {id: string}) => m.id)).toEqual(["7"]);
+
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("7", 2)]}));
+        await refresh();
+        expect(received).toHaveBeenCalledTimes(1);
+        expect(chat).toHaveBeenCalledTimes(4);
+    });
+    it("raises one popup when the list and the conversation bring the same message", async () => {
+        const received = vi.fn();
+        store.setMessageReceivedHandler(received);
+        const c = store.conversation(direct);
+        c.loaded = true; c.messages = [message(5)]; c.cursor = "5";
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("5")]}));
+        await refresh();
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("7")]}));
+        chat.mockResolvedValueOnce(page({messages: [message(7), message(5)]}));
+        await refresh();
+        expect(received).toHaveBeenCalledTimes(1);
+
+        chat.mockResolvedValueOnce(page({messages: [message(7)], cursor: "7"}));
+        const sync = store.sync(direct, false, true);
+        await vi.advanceTimersByTimeAsync(1000); await sync;
+        expect(c.messages.map((m) => m.id)).toEqual(["5", "7"]);
+        expect(received).toHaveBeenCalledTimes(1);
+    });
+    it("leaves an open conversation to announce its own messages", async () => {
+        const c = store.conversation(direct);
+        c.loaded = true; c.messages = [message(5)];
+        store.watch(direct);
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("5")]}));
+        await refresh();
+        chat.mockResolvedValueOnce(page({dialogs: [dialog("7")]}));
+        await refresh();
+        expect(chat.mock.calls.map(([r]) => r.operation)).toEqual(["dialogs", "dialogs"]);
+    });
+});
+
+describe("channel visits", () => {
+    const left = new Error("server error: чат доступен только участникам текущего канала");
+    it("does not send a channel read that waited in the queue after the user left", async () => {
+        let release!: (value: ChatPageDTO) => void;
+        chat.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+        const unwatch = store.watch(channel);
+        const first = store.sync(direct);
+        const queued = store.sync(channel);
+        await vi.advanceTimersByTimeAsync(0); // The direct read holds the queue; the channel read waits.
+        unwatch();
+        release(page());
+        await vi.advanceTimersByTimeAsync(3000); await first; await queued;
+        expect(chat.mock.calls.filter(([r]) => r.kind === "channel")).toEqual([]);
+        expect(store.conversation(channel).error).toBe("");
+    });
+    it("keeps no error from a rejection that came after the user left", async () => {
+        let reject!: (error: Error) => void;
+        chat.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+        const unwatch = store.watch(channel);
+        const sync = store.sync(channel);
+        await vi.advanceTimersByTimeAsync(0);
+        unwatch();
+        reject(left);
+        await sync;
+        expect(store.conversation(channel).error).toBe("");
+        expect(store.conversation(channel).loaded).toBe(false);
+    });
+    it("still shows the error while the user stays in the channel", async () => {
+        chat.mockRejectedValueOnce(left);
+        store.watch(channel);
+        await store.sync(channel);
+        expect(store.conversation(channel).error).toContain("чат доступен только участникам текущего канала");
     });
 });

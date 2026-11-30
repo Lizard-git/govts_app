@@ -1,4 +1,4 @@
-export type IconName = "chevronDown" | "share" | "voice" | "search" | "headphones" | "moon" | "send" | "minimise" | "maximise" | "restoreWindow" | "globe" | "users" | "lock" | "arrowRight" | "channels" | "settings" | "mic" | "sound" | "screen" | "info" | "disconnect" | "hangup" | "chat" | "server" | "close" | "refresh" | "away" | "shield" | "attachment" | "file" | "download" | "check" | "pause" | "play" | "smile" | "copy" | "pin" | "bell" | "bellOff";
+export type IconName = "chevronDown" | "share" | "voice" | "search" | "headphones" | "moon" | "send" | "minimise" | "maximise" | "restoreWindow" | "globe" | "users" | "lock" | "arrowRight" | "arrowLeft" | "mail" | "history" | "channels" | "settings" | "mic" | "sound" | "screen" | "info" | "disconnect" | "hangup" | "chat" | "server" | "close" | "refresh" | "away" | "shield" | "attachment" | "file" | "download" | "check" | "pause" | "play" | "smile" | "copy" | "pin" | "bell" | "bellOff";
 
 export function Icon({name}: {name: IconName}) {
     const paths: Record<IconName, React.ReactNode> = {
@@ -17,6 +17,9 @@ export function Icon({name}: {name: IconName}) {
         users: <><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M21 21v-3a6 6 0 0 0-3-5"/></>,
         lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
         arrowRight: <path d="M4 12h16m-6-6 6 6-6 6"/>,
+        arrowLeft: <path d="M20 12H4m6-6-6 6 6 6"/>,
+        mail: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></>,
+        history: <><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5"/><path d="M3.5 4v4.5H8M12 7.5V12l3 2"/></>,
         check: <path d="m5 12 4 4L19 6"/>,
         pause: <path d="M8 5v14M16 5v14"/>,
         play: <path d="m8 4 12 8-12 8Z"/>,
