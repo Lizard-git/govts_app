@@ -24,6 +24,7 @@ import {DialogList} from "./features/chat/DialogList";
 import {ChatStore} from "./features/chat/chatStore";
 import {channelMuted, channelNotificationScope, messagePreview, setChannelMuted, useMutedChannels} from "./features/chat/channelNotifications";
 import {useWorkspaceResize} from "./components/useWorkspaceResize";
+import {useFittingTabs} from "./components/useFittingTabs";
 import {UpdateButton, UpdateDialog, useUpdates} from "./features/updates/Updates";
 import {applyAppearance, loadAppearance, normalizeTheme, saveAppearance, type Appearance, type AppearanceOptions, type StageBackdrop} from "./appearance";
 import {attentionLockSeconds, errorCode, errorText, rawError} from "./locales";
@@ -448,6 +449,7 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
     useEffect(() => chatStore?.subscribe(refreshChats), [chatStore]);
     const dialogs = chatStore?.dialogs ?? [];
     const dialogUnread = dialogs.reduce((sum, d) => sum + d.unread, 0);
+    const tabBar = useFittingTabs<HTMLDivElement>();
     useEffect(() => {
         if (!chatStore || view.connectionStatus !== "connected" || view.channelId === "0") return;
         return chatStore.watch({kind: "channel", id: view.channelId});
@@ -540,9 +542,9 @@ function ChannelsPage({view, events, invoke, sharing, screenMedia, onError, onRe
                         setContentTab(next);
                         document.getElementById(`${next}-tab`)?.focus();
                     }}>
-                        <div className="workspace-primary-tabs" role="presentation">
-                        <button id="chat-tab" role="tab" tabIndex={contentTab === "chat" ? 0 : -1} aria-selected={contentTab === "chat"} aria-controls="chat-panel" title={m.channels.chatLong} onClick={() => setContentTab("chat")}><Icon name="chat"/><span className="tab-label tab-label-long">{m.channels.chatLong}</span><span className="tab-label tab-label-short">{m.channels.chat}</span>{chatStore && chatChannelID !== "0" && chatStore.conversation({kind: "channel", id: chatChannelID}).unread > 0 && <span className="count-badge">{chatStore.conversation({kind: "channel", id: chatChannelID}).unread}</span>}</button>
-                        <button id="dialogs-tab" role="tab" tabIndex={contentTab === "dialogs" ? 0 : -1} aria-selected={contentTab === "dialogs"} aria-controls="dialogs-panel" title={m.channels.dialogs} onClick={() => { if (contentTab === "dialogs") setDirectChat(null); else setContentTab("dialogs"); }}><Icon name="mail"/><span className="tab-label tab-label-long">{m.channels.dialogs}</span><span className="tab-label tab-label-short">{m.channels.dialogsShort}</span>{dialogUnread > 0 && <span className="count-badge">{dialogUnread > 999 ? "999+" : dialogUnread}</span>}</button>
+                        <div className="workspace-primary-tabs" role="presentation" ref={tabBar}>
+                        <button id="chat-tab" data-main-tab="" role="tab" tabIndex={contentTab === "chat" ? 0 : -1} aria-selected={contentTab === "chat"} aria-controls="chat-panel" title={m.channels.chatLong} onClick={() => setContentTab("chat")}><Icon name="chat"/><span className="tab-label tab-label-long">{m.channels.chatLong}</span><span className="tab-label tab-label-short">{m.channels.chat}</span>{chatStore && chatChannelID !== "0" && chatStore.conversation({kind: "channel", id: chatChannelID}).unread > 0 && <span className="count-badge">{chatStore.conversation({kind: "channel", id: chatChannelID}).unread}</span>}</button>
+                        <button id="dialogs-tab" data-main-tab="" role="tab" tabIndex={contentTab === "dialogs" ? 0 : -1} aria-selected={contentTab === "dialogs"} aria-controls="dialogs-panel" title={m.channels.dialogs} onClick={() => { if (contentTab === "dialogs") setDirectChat(null); else setContentTab("dialogs"); }}><Icon name="mail"/><span className="tab-label tab-label-long">{m.channels.dialogs}</span><span className="tab-label tab-label-short">{m.channels.dialogsShort}</span>{dialogUnread > 0 && <span className="count-badge">{dialogUnread > 999 ? "999+" : dialogUnread}</span>}</button>
                         <span className="tab-separator" aria-hidden="true"/>
                         <button id="events-tab" className="service-tab" role="tab" tabIndex={contentTab === "events" ? 0 : -1} aria-selected={contentTab === "events"} aria-controls="events-panel" aria-label={m.channels.events} title={m.channels.events} onClick={() => setContentTab("events")}><Icon name="history"/><span className="tab-label">{m.channels.events}</span></button>
                         </div>
