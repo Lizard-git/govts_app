@@ -35,6 +35,23 @@ func (h *handler) updateAudio(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// previewAnnouncements speaks the join and leave phrases of the saved voice
+// into this session's audio stream.
+func (h *handler) previewAnnouncements(w http.ResponseWriter, r *http.Request) {
+	if !h.origin(w, r) {
+		return
+	}
+	s := h.require(w, r)
+	if s == nil {
+		return
+	}
+	if err := s.PreviewAnnouncements(); err != nil {
+		audioUpdateError(w, err, "Не удалось воспроизвести озвучку")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func audioUpdateError(w http.ResponseWriter, err error, invalid string) {
 	switch {
 	case errors.Is(err, session.ErrExpired):

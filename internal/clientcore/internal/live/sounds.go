@@ -200,6 +200,10 @@ func CueID(kind NotificationSoundKind) (string, bool) {
 		return soundprefs.CueScreenStop, true
 	case NotificationChannelChanged:
 		return soundprefs.CueChannel, true
+	case NotificationJoined:
+		return soundprefs.CueUserJoin, true
+	case NotificationLeft:
+		return soundprefs.CueUserLeave, true
 	default:
 		return "", false
 	}

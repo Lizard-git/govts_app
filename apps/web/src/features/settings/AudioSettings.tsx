@@ -15,6 +15,15 @@ interface AudioConfig {
   soundVolume: number;
   muteOnAway: boolean;
   deafenOnAway: boolean;
+  announceJoin: boolean;
+  announceLeave: boolean;
+  announceAway: boolean;
+  announceReturned: boolean;
+  announceVolume: number;
+  announceVoice: string;
+  announceLanguage: string;
+  cueJoin: boolean;
+  cueLeave: boolean;
 }
 
 type Section = "microphone" | "playback" | "interface" | "behavior";
@@ -69,9 +78,13 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
     }
   }
 
-  const toggle = (name: "noise" | "vad" | "muteOnAway" | "deafenOnAway", label: string) =>
+  const toggle = (name: "noise" | "vad" | "muteOnAway" | "deafenOnAway" | "announceJoin" | "announceLeave" | "announceAway" | "announceReturned", label: string) =>
     <Toggle checked={!!settings?.[name]} disabled={pending} onChange={(enabled) => void apply({ name, enabled })}>{label}</Toggle>;
-  const slider = (name: "gain" | "noiseSensitivity" | "vadSensitivity" | "soundVolume", label: string, max = 1, disabled = false) =>
+  // A join or leave cue stays silent while the same event is announced.
+  const cueToggle = (name: "cueJoin" | "cueLeave", announced: boolean, label: string) =>
+    <Toggle checked={!announced && !!settings?.[name]} disabled={pending || announced}
+      onChange={(enabled) => void apply({ name, enabled })}>{label}</Toggle>;
+  const slider = (name: "gain" | "noiseSensitivity" | "vadSensitivity" | "soundVolume" | "announceVolume", label: string, max = 1, disabled = false) =>
     <label>{label}<AudioRange value={settings?.[name] ?? 0} max={max} disabled={pending || disabled}
       apply={(number) => void apply({ name, number })} /></label>;
   const deviceOptions = (kind: MediaDeviceKind) => devices.filter((device) => device.kind === kind && device.deviceId !== "default" && device.deviceId)
@@ -107,6 +120,29 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
         {section === "playback" && <>
           <label>Устройство вывода<select value={playback} onChange={(event) => onPlayback(event.target.value)}><option value="">По умолчанию</option>{deviceOptions("audiooutput")}</select></label>
           {settings && slider("soundVolume", "Громкость звуков Sonoryx")}
+          {settings && <>
+            <strong className="settings-subheading">Озвучка входа и выхода</strong>
+            <p className="empty">Голос сообщает, когда другой участник заходит в ваш канал, выходит из него, отходит или возвращается. Три фразы подряд звучат в полную громкость, четвёртая — тише, дальше озвучка молчит, пока не наступит пауза в 5 секунд.</p>
+            {toggle("announceJoin", "Озвучивать вход — «Пользователь в канале»")}
+            {toggle("announceLeave", "Озвучивать выход — «Пользователь вышел»")}
+            {toggle("announceAway", "Озвучивать «Отошёл» — «Пользователь отошёл»")}
+            {toggle("announceReturned", "Озвучивать «Вернулся» — «Пользователь вернулся»")}
+            {slider("announceVolume", "Громкость озвучки", 1, !settings.announceJoin && !settings.announceLeave && !settings.announceAway && !settings.announceReturned)}
+            <label>Голос<select value={settings.announceVoice} disabled={pending}
+              onChange={(event) => void apply({ name: "announceVoice", choice: event.target.value })}>
+              <option value="female">Женский</option><option value="male">Мужской</option>
+            </select></label>
+            <label>Язык озвучки<select value={settings.announceLanguage} disabled={pending}
+              onChange={(event) => void apply({ name: "announceLanguage", choice: event.target.value })}>
+              <option value="ru">Русский</option><option value="en">English</option><option value="ky">Кыргызча</option>
+            </select></label>
+            <button type="button" className="settings-action" disabled={pending} onClick={() => {
+              setError("");
+              void post<void>("/api/audio/announcement-preview", {}).catch((reason) => setError(messageFor(reason)));
+            }}>Прослушать</button>
+            {cueToggle("cueJoin", settings.announceJoin, settings.announceJoin ? "Сигнал входа — заменён озвучкой" : "Сигнал входа")}
+            {cueToggle("cueLeave", settings.announceLeave, settings.announceLeave ? "Сигнал выхода — заменён озвучкой" : "Сигнал выхода")}
+          </>}
         </>}
         {section === "interface" && <>
           <label>Цветовая тема<select value={appearance.theme} onChange={(event) => {
@@ -141,7 +177,7 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
               setNotify(value);
               if (checked && !value) setError("Браузер не разрешил уведомления");
             }).catch((reason) => setError(messageFor(reason)));
-          }}>Уведомления о сообщениях, пока вкладка открыта в фоне</Toggle>
+          }}>Уведомления о сообщениях и входе в канал, пока вкладка открыта в фоне</Toggle>
           <p className="empty">В активной вкладке Ctrl+Alt+M управляет микрофоном, Ctrl+Alt+D — звуком, Ctrl+Alt+E — статусом.</p>
         </>}
       </div>

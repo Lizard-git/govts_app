@@ -22,6 +22,7 @@ type preferences struct {
 	trustedMediaKeys           map[string]string
 	theme                      string
 	locale                     string
+	announceLanguage           string // Spoken phrase language; empty follows locale.
 	closeToTray                bool
 	rememberParticipantVolumes bool
 	participantVolumes         map[string]map[string]float32
@@ -88,6 +89,9 @@ func (s *Service) enableSettings(path string) error {
 	s.client.SetMuteOnAway(settings.MuteOnAway)
 	s.client.SetDeafenOnAway(settings.DeafenOnAway)
 	s.client.SetSoundCues(settings.SoundCues)
+	if err := s.restoreAnnouncements(settings.Announcements); err != nil {
+		restoreErrors = append(restoreErrors, err)
+	}
 	if err := s.client.SetDeafened(settings.Deafened); err != nil {
 		restoreErrors = append(restoreErrors, err)
 	}
@@ -139,6 +143,7 @@ func (s *Service) saveSettingsLocked() (saveErr error) {
 	hotkeysEnabled := s.hotkeysEnabled
 	rememberParticipantVolumes := s.rememberParticipantVolumes
 	participantVolumes := cloneParticipantVolumes(s.participantVolumes)
+	announceLanguage := s.announceLanguage
 	s.settingsMu.RUnlock()
 	return s.settings.Save(clientsettings.Settings{
 		DisplayName:                displayName,
@@ -161,6 +166,7 @@ func (s *Service) saveSettingsLocked() (saveErr error) {
 		MuteOnAway:                 view.MuteOnAway,
 		DeafenOnAway:               view.DeafenOnAway,
 		SoundCues:                  soundprefs.NormalizeSoundCues(view.SoundCues),
+		Announcements:              s.savedAnnouncements(view.Announcements, announceLanguage),
 		RecentServers:              recentServers,
 		Hotkeys:                    hotkeyKeys,
 		HotkeyNotifications:        hotkeyNotifications,
@@ -235,6 +241,7 @@ func (s *Service) SetLocale(value string) error {
 	s.settingsMu.Lock()
 	s.locale = locale
 	s.settingsMu.Unlock()
+	s.followLocale()
 	return s.saveSettings()
 }
 

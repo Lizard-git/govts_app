@@ -10,6 +10,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/fileops"
+	"uniclog.io/sonoryx/internal/soundprefs"
 )
 
 var ErrInvalidAudioSetting = errors.New("invalid audio setting")
@@ -25,6 +26,18 @@ type AudioSettings struct {
 	SoundPack        string  `json:"soundPack"`
 	MuteOnAway       bool    `json:"muteOnAway"`
 	DeafenOnAway     bool    `json:"deafenOnAway"`
+	// Spoken join, leave, away and return phrases. While a phrase is on, it
+	// replaces the cue of another participant's event; CueJoin and CueLeave
+	// hold the join and leave cue switches.
+	AnnounceJoin     bool    `json:"announceJoin"`
+	AnnounceLeave    bool    `json:"announceLeave"`
+	AnnounceAway     bool    `json:"announceAway"`
+	AnnounceReturned bool    `json:"announceReturned"`
+	AnnounceVolume   float32 `json:"announceVolume"`
+	AnnounceVoice    string  `json:"announceVoice"`
+	AnnounceLanguage string  `json:"announceLanguage"`
+	CueJoin          bool    `json:"cueJoin"`
+	CueLeave         bool    `json:"cueLeave"`
 }
 
 type AudioChange struct {
@@ -47,10 +60,15 @@ func (s *Session) AudioSettings() AudioSettings {
 
 func audioSnapshot(core *clientcore.App) AudioSettings {
 	view := core.Snapshot()
+	announce := view.Announcements
 	return AudioSettings{
 		Gain: view.MicrophoneGain, Noise: view.RNNoiseEnabled, NoiseSensitivity: view.RNNoiseSensitivity,
 		VAD: view.VADEnabled, VADMode: view.VADMode, VADSensitivity: view.VADSensitivity, SoundVolume: view.SoundVolume,
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
+		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned, AnnounceVolume: announce.Volume,
+		AnnounceVoice: announce.Voice, AnnounceLanguage: announce.Language,
+		CueJoin:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserJoin),
+		CueLeave: soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
 	}
 }
 
@@ -63,6 +81,12 @@ func (settings AudioSettings) apply(core *clientcore.App) error {
 		core.SetMicrophoneGain(settings.Gain), core.SetRNNoiseSensitivity(settings.NoiseSensitivity),
 		core.SetVADMode(settings.VADMode), core.SetVADSensitivity(settings.VADSensitivity),
 		core.SetSoundVolume(settings.SoundVolume), core.SetSoundPack(settings.SoundPack),
+		core.SetAnnouncements(soundprefs.Announcements{
+			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned, Volume: settings.AnnounceVolume,
+			Voice: settings.AnnounceVoice, Language: settings.AnnounceLanguage,
+		}),
+		core.SetSoundCue(soundprefs.CueUserJoin, settings.CueJoin),
+		core.SetSoundCue(soundprefs.CueUserLeave, settings.CueLeave),
 	)
 }
 
@@ -197,6 +221,8 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return core.SetVADSensitivity(*change.Number)
 		case "soundVolume":
 			return core.SetSoundVolume(*change.Number)
+		case "announceVolume":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Volume = *change.Number })
 		}
 	case change.Enabled != nil && change.Number == nil && change.Choice == "":
 		switch change.Name {
@@ -208,6 +234,18 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			core.SetMuteOnAway(*change.Enabled)
 		case "deafenOnAway":
 			core.SetDeafenOnAway(*change.Enabled)
+		case "announceJoin":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Join = *change.Enabled })
+		case "announceLeave":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Leave = *change.Enabled })
+		case "announceAway":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Away = *change.Enabled })
+		case "announceReturned":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Returned = *change.Enabled })
+		case "cueJoin":
+			return core.SetSoundCue(soundprefs.CueUserJoin, *change.Enabled)
+		case "cueLeave":
+			return core.SetSoundCue(soundprefs.CueUserLeave, *change.Enabled)
 		default:
 			return ErrInvalidAudioSetting
 		}
@@ -218,7 +256,28 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return core.SetVADMode(change.Choice)
 		case "soundPack":
 			return core.SetSoundPack(change.Choice)
+		case "announceVoice":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Voice = change.Choice })
+		case "announceLanguage":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Language = change.Choice })
 		}
 	}
 	return ErrInvalidAudioSetting
+}
+
+func updateAnnouncements(core *clientcore.App, change func(*soundprefs.Announcements)) error {
+	value := core.Announcements()
+	change(&value)
+	return core.SetAnnouncements(value)
+}
+
+// PreviewAnnouncements speaks every phrase of the saved voice
+// through the session's audio. It returns at once; the phrases play over the
+// next few seconds.
+func (s *Session) PreviewAnnouncements() error {
+	if s.ctx.Err() != nil {
+		return ErrExpired
+	}
+	go s.Core.PlayAnnouncementPreviewInSession(s.ctx)
+	return nil
 }

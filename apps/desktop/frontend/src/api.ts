@@ -28,6 +28,7 @@ import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/un
 
 export type ServerIdentityChange = {endpoint: string; previousFingerprint: string; newFingerprint: string};
 export type MediaServerIdentity = {fingerprint: string; trusted: boolean; known: boolean; server: string; sessionId: string; context: string; previousFingerprint: string};
+export type AnnouncementsDTO = {join: boolean; leave: boolean; away: boolean; returned: boolean; volume: number; voice: string; language: string};
 export type ClientViewDTO = import("../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails").ClientViewDTO & {
     serverIdentityChange?: ServerIdentityChange | null;
 };
@@ -133,6 +134,11 @@ export const desktopAPI = {
     setMuteOnAway: (value: boolean) => Service.SetMuteOnAway(value),
     setDeafenOnAway: (value: boolean) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SetDeafenOnAway", value),
     setSoundCue: (id: string, enabled: boolean) => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SetSoundCue", id, enabled),
+    // Spoken join and leave phrases; language "" follows the interface.
+    setAnnouncements: (value: AnnouncementsDTO): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.SetAnnouncements", value),
+    previewAnnouncements: (): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.PreviewAnnouncements"),
+    // Shows a participant's arrival in the popup while the window is out of focus; no sound.
+    presencePopup: (title: string, body: string): Promise<void> => Call.ByName("uniclog.io/sonoryx/apps/desktop/internal/wails.Service.PresencePopup", title, body),
     setDeafened: (value: boolean) => Service.SetDeafened(value),
     setRNNoiseEnabled: (value: boolean) => Service.SetRNNoiseEnabled(value),
     setRNNoiseSensitivity: (value: number) => Service.SetRNNoiseSensitivity(value),

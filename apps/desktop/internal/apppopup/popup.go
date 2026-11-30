@@ -4,6 +4,7 @@
 package apppopup
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,10 @@ import (
 // Popup owns a single silent notification window. It does not activate or take
 // keyboard focus. A new message replaces the current text and restarts the
 // 2.8-second dismissal timer. Clicking the window dismisses it early.
+//
+// While an exclusive full-screen application runs, a topmost window would
+// minimise it, so messages are kept by Group instead. Once it closes or
+// minimises, one summary per group shows, one after another.
 type Popup struct {
 	backend backend
 }
@@ -41,15 +46,27 @@ func (p *Popup) SetLook(look Look) {
 // Show queues plain notification text without waiting for a UI thread.
 // Calls are safe from multiple goroutines; only the latest pending text is kept.
 func (p *Popup) Show(title, body string) error {
-	return p.backend.show(Message{Title: title, Body: body})
+	return p.backend.show(Message{Title: title, Body: body, Group: GroupHotkey})
 }
+
+// Groups of a deferred summary.
+const (
+	// GroupMessage summarises chat messages as the latest one and a count.
+	GroupMessage = "message"
+	// GroupPresence lists everyone who entered the channel.
+	GroupPresence = "presence"
+	// GroupHotkey keeps only the latest hotkey state.
+	GroupHotkey = "hotkey"
+)
 
 // Message is one popup. Lifetime zero keeps the 2.8-second default. OnClick,
 // when set, runs on its own goroutine after a click dismisses the popup.
 type Message struct {
 	Title, Body string
-	Lifetime    time.Duration
-	OnClick     func()
+	// Group decides how deferred popups are summarised; empty is GroupMessage.
+	Group    string
+	Lifetime time.Duration
+	OnClick  func()
 }
 
 // ShowMessage queues a popup like Show, with its own lifetime and click action.
@@ -89,4 +106,72 @@ type backend interface {
 	show(Message) error
 	setLook(Look)
 	close()
+}
+
+// maxDeferredTitles bounds the names a presence summary lists.
+const maxDeferredTitles = 16
+
+// deferredPopups collects popups held back during an exclusive full-screen
+// application, grouped in the order each group first appeared.
+type deferredPopups struct {
+	order  []string
+	groups map[string]*deferredGroup
+}
+
+type deferredGroup struct {
+	latest Message
+	count  int
+	titles []string
+}
+
+func (d *deferredPopups) empty() bool { return len(d.order) == 0 }
+
+func (d *deferredPopups) add(message Message) {
+	key := message.Group
+	if key == "" {
+		key = GroupMessage
+	}
+	if d.groups == nil {
+		d.groups = make(map[string]*deferredGroup)
+	}
+	group := d.groups[key]
+	if group == nil {
+		group = &deferredGroup{}
+		d.groups[key] = group
+		d.order = append(d.order, key)
+	}
+	group.latest = message
+	group.count++
+	for _, title := range group.titles {
+		if title == message.Title {
+			return
+		}
+	}
+	if len(group.titles) < maxDeferredTitles {
+		group.titles = append(group.titles, message.Title)
+	}
+}
+
+// summary returns one popup per group and empties the collection. A group
+// of one keeps its popup unchanged; messages show the latest one with the
+// number of earlier ones, presence lists every name, hotkeys show the last
+// state.
+func (d *deferredPopups) summary() []Message {
+	out := make([]Message, 0, len(d.order))
+	for _, key := range d.order {
+		group := d.groups[key]
+		message := group.latest
+		if group.count > 1 {
+			switch key {
+			case GroupHotkey:
+			case GroupPresence:
+				message.Title = strings.Join(group.titles, ", ")
+			default:
+				message.Title = fmt.Sprintf("%s (+%d)", message.Title, group.count-1)
+			}
+		}
+		out = append(out, message)
+	}
+	d.order, d.groups = nil, nil
+	return out
 }

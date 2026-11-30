@@ -65,8 +65,20 @@ func (s *Service) MessageReceived(title, body string) {
 	s.showMessagePopup(title, body)
 }
 
+// Popup groups: a popup held back during an exclusive full-screen game is
+// summarised with the others of its group (apppopup.Group*).
+const (
+	PopupGroupMessage  = "message"
+	PopupGroupPresence = "presence"
+)
+
 // showMessagePopup sends the popup only while the main window is inactive.
 func (s *Service) showMessagePopup(title, body string) {
+	s.showGroupedPopup(PopupGroupMessage, title, body)
+}
+
+// showGroupedPopup is showMessagePopup for a summary group.
+func (s *Service) showGroupedPopup(group, title, body string) {
 	s.settingsMu.RLock()
 	inactive := s.hotkeyWindowInactive
 	s.settingsMu.RUnlock()
@@ -80,7 +92,7 @@ func (s *Service) showMessagePopup(title, body string) {
 	if send == nil {
 		return
 	}
-	if err := send(title, body); err != nil {
+	if err := send(group, title, body); err != nil {
 		log.Printf("message popup failed: error=%v", err)
 	}
 }

@@ -330,7 +330,7 @@ paths:
       security: [{ webSession: [] }]
       responses:
         '200':
-          description: Current gain, voice gate, RNNoise and cue settings
+          description: Current gain, voice gate, RNNoise, cue and join/leave announcement settings
         default:
           $ref: '#/components/responses/Problem'
     post:
@@ -347,13 +347,25 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway] }
+                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVolume, announceVoice, announceLanguage, cueJoin, cueLeave] }
                 enabled: { type: boolean }
                 number: { type: number }
                 choice: { type: string }
       responses:
         '204':
           description: Audio setting applied and saved
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/audio/announcement-preview:
+    post:
+      operationId: previewAnnouncements
+      summary: Speak the join, leave, away and return phrases of the saved voice and language into the session's audio
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          description: Phrases queued; they play over the next few seconds
         default:
           $ref: '#/components/responses/Problem'
   /api/moderation:

@@ -160,6 +160,7 @@ type ClientViewDTO struct {
 	MuteOnAway       bool              `json:"muteOnAway"`
 	DeafenOnAway     bool              `json:"deafenOnAway"`
 	SoundCues        map[string]bool   `json:"soundCues"`
+	Announcements    AnnouncementsDTO  `json:"announcements"`
 
 	ServerIdentityChange *clientapp.ServerIdentityChange `json:"serverIdentityChange,omitempty"`
 }

@@ -7,6 +7,18 @@ import {useLocale} from "../../locales/Locale";
 
 export function SoundPackPreview() {
     const {m} = useLocale();
+    return <PreviewButton start={() => desktopAPI.previewSoundPack()} label={m.settings.previewPack}
+                          stopLabel={m.settings.previewPackStop} hint={m.settings.previewPackHint}/>;
+}
+
+// PreviewButton starts a sound preview and stops it on a second click.
+// Every preview shares one player, so a new one replaces the previous one.
+export function PreviewButton({start, label, stopLabel, hint}: {
+    start: () => Promise<unknown>;
+    label: string;
+    stopLabel: string;
+    hint?: string;
+}) {
     const [playing, setPlaying] = useState(false);
     const [error, setError] = useState("");
     const generation = useRef(0);
@@ -21,7 +33,7 @@ export function SoundPackPreview() {
         setPlaying(true);
         setError("");
         try {
-            await desktopAPI.previewSoundPack();
+            await start();
         } catch (cause) {
             if (generation.current === token) setError(rawError(cause));
         } finally {
@@ -30,9 +42,9 @@ export function SoundPackPreview() {
     };
     return <div className="monitor-setting">
         <button type="button" className={`monitor-button ${playing ? "active" : ""}`} aria-pressed={playing} onClick={() => void play()}>
-            <Icon name="sound"/>{playing ? m.settings.previewPackStop : m.settings.previewPack}
+            <Icon name="sound"/>{playing ? stopLabel : label}
         </button>
-        <p className="device-hint">{m.settings.previewPackHint}</p>
+        {hint && <p className="device-hint">{hint}</p>}
         {error && <p className="device-hint" role="alert">{error}</p>}
     </div>;
 }

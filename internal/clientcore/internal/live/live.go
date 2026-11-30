@@ -10,6 +10,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/domain"
+	"uniclog.io/sonoryx/internal/soundprefs"
 )
 
 type ClientViewState struct {
@@ -41,6 +42,7 @@ type ClientViewState struct {
 	MuteOnAway         bool
 	DeafenOnAway       bool
 	SoundCues          map[string]bool
+	Announcements      soundprefs.Announcements
 }
 
 type NotificationSound struct {
@@ -48,6 +50,10 @@ type NotificationSound struct {
 	PlaybackEpoch uint64
 	Pack          string
 	Volume        float32
+	// Speech is a spoken announcement clip instead of a tone. It plays on its
+	// own mixer lane, not before NotBefore.
+	Speech    []int16
+	NotBefore time.Time
 }
 
 type NotificationSoundKind uint8
@@ -93,6 +99,12 @@ func (s *State) queueNotificationSoundLocked(sound NotificationSoundKind) {
 // Every cue logs one line on its way to the mixer, so a missing sound can be
 // told apart from a skipped, dropped or never-triggered one in client.log.
 func (s *State) enqueueCueLocked(sound NotificationSoundKind, preview bool) {
+	// A spoken join or leave phrase replaces its tone, whatever the cue
+	// switch says. A pack preview still plays the tone.
+	if !preview && announcementReplacesCue(s.Audio.Announcements(), sound) {
+		s.queueAnnouncementLocked(sound)
+		return
+	}
 	if !preview && !s.Audio.CueEnabled(sound) {
 		audio.SoundLogf("sound cue skipped: kind=%s reason=disabled", sound)
 		return
@@ -112,10 +124,14 @@ func (s *State) enqueueCueLocked(sound NotificationSoundKind, preview bool) {
 		audio.SoundLogf("sound cue skipped: kind=%s reason=volume", sound)
 		return
 	}
-	notice := NotificationSound{Kind: sound, PlaybackEpoch: epoch, Pack: pack, Volume: volume}
+	s.sendNotificationLocked(NotificationSound{Kind: sound, PlaybackEpoch: epoch, Pack: pack, Volume: volume})
+}
+
+// sendNotificationLocked hands a cue or a spoken phrase to the mixer.
+func (s *State) sendNotificationLocked(notice NotificationSound) {
 	select {
 	case s.notificationSounds <- notice:
-		audio.SoundLogf("sound cue queued: kind=%s epoch=%d", sound, epoch)
+		audio.SoundLogf("sound cue queued: kind=%s epoch=%d", notice.Kind, notice.PlaybackEpoch)
 		return
 	default:
 	}
@@ -127,9 +143,9 @@ func (s *State) enqueueCueLocked(sound NotificationSoundKind, preview bool) {
 	}
 	select {
 	case s.notificationSounds <- notice:
-		audio.SoundLogf("sound cue queued: kind=%s epoch=%d", sound, epoch)
+		audio.SoundLogf("sound cue queued: kind=%s epoch=%d", notice.Kind, notice.PlaybackEpoch)
 	default:
-		audio.SoundLogf("sound cue dropped: kind=%s reason=queue_full", sound)
+		audio.SoundLogf("sound cue dropped: kind=%s reason=queue_full", notice.Kind)
 	}
 }
 
@@ -224,10 +240,12 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 		s.queueRecoveredCueLocked(NotificationLeft)
 	}
 	if away {
-		s.queueRecoveredCueLocked(NotificationAway)
+		audio.SoundLogf("sound cue recovered from snapshot: kind=%s", NotificationAway)
+		s.queuePeerNotificationLocked(NotificationAway)
 	}
 	if returned {
-		s.queueRecoveredCueLocked(NotificationReturned)
+		audio.SoundLogf("sound cue recovered from snapshot: kind=%s", NotificationReturned)
+		s.queuePeerNotificationLocked(NotificationReturned)
 	}
 }
 
@@ -316,7 +334,8 @@ func (s *State) SnapshotView() ClientViewState {
 		SnapshotFresh: s.snapshotFresh, Muted: muted, Deafened: deafened, CaptureAvailable: captureAvailable, RNNoiseEnabled: rnnoiseEnabled, RNNoiseSensitivity: rnnoiseSensitivity, MicrophoneGain: microphoneGain,
 		VADEnabled: vadSettings.Enabled, VADMode: string(vadSettings.Mode), VADSensitivity: vadSettings.Sensitivity,
 		VADOpen: vadSettings.Open, Speaking: make(map[uint64]bool),
-		SoundPack: soundPack, SoundVolume: soundVolume, MuteOnAway: s.Audio.MuteOnAway(), DeafenOnAway: s.Audio.DeafenOnAway(), SoundCues: s.Audio.SoundCues()}
+		SoundPack: soundPack, SoundVolume: soundVolume, MuteOnAway: s.Audio.MuteOnAway(), DeafenOnAway: s.Audio.DeafenOnAway(), SoundCues: s.Audio.SoundCues(),
+		Announcements: s.Audio.Announcements()}
 	// The view's local channel belongs to the same snapshot as its participants.
 	// A newer Join ACK marks it stale until that revision is synchronized.
 	v.ChannelID = 0
@@ -593,7 +612,10 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 		delete(s.volumeResolved, removeVolumeID)
 	}
 	s.applySavedVolumesLocked()
-	if notification != 0 {
+	if notification == NotificationAway || notification == NotificationReturned {
+		// Only another participant stepping away or coming back sets them here.
+		s.queuePeerNotificationLocked(notification)
+	} else if notification != 0 {
 		s.queueNotificationSoundLocked(notification)
 	}
 	if e.Kind == domain.ParticipantAudio {

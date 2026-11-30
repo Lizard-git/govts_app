@@ -23,6 +23,7 @@ type State struct {
 	subscribers        map[chan struct{}]struct{}
 	notices            chan string
 	notificationSounds chan NotificationSound
+	announceStreak     announceStreak // Paces spoken phrases. Guarded by mu.
 	speaking           map[uint64]time.Time
 	Audio              *AudioControlState
 	// savedVolumes holds remembered participant volumes for the current server;

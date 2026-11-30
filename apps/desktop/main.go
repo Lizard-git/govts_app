@@ -162,13 +162,13 @@ func main() {
 			return window.Show(title, body)
 		})
 	// A message popup stays a little longer and opens the window on a click.
-	wailsui.ConfigureMessagePopups(service, func(title, body string) error {
+	wailsui.ConfigureGroupedPopups(service, func(group, title, body string) error {
 		popupWindow := popup.Load()
 		if popupWindow == nil {
 			return nil
 		}
 		popupWindow.SetLook(apppopup.ParseLook(service.PopupLook()))
-		return popupWindow.ShowMessage(apppopup.Message{Title: title, Body: body, Lifetime: messagePopupLifetime,
+		return popupWindow.ShowMessage(apppopup.Message{Title: title, Body: body, Group: group, Lifetime: messagePopupLifetime,
 			OnClick: window.Show})
 	})
 
