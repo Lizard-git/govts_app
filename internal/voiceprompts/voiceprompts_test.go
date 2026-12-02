@@ -4,13 +4,20 @@ import (
 	"testing"
 	"time"
 
-	"uniclog.io/sonoryx/internal/voiceprompts/clipfile"
+	"uniclog.io/sonoryx/internal/soundprefs"
+)
+
+// Every combination a clip exists for: 3 languages × 2 voices × 4 phrases.
+var (
+	clipLanguages = []string{soundprefs.AnnounceLanguageRussian, soundprefs.AnnounceLanguageEnglish, soundprefs.AnnounceLanguageKyrgyz}
+	clipVoices    = []string{soundprefs.AnnounceVoiceFemale, soundprefs.AnnounceVoiceMale}
+	clipPhrases   = []Phrase{Joined, Left, Away, Returned}
 )
 
 func TestEveryEmbeddedClipDecodes(t *testing.T) {
-	for _, language := range clipfile.Languages {
-		for _, voice := range clipfile.Voices {
-			for _, phrase := range clipfile.Phrases {
+	for _, language := range clipLanguages {
+		for _, voice := range clipVoices {
+			for _, phrase := range clipPhrases {
 				samples, err := PCM(language, voice, phrase)
 				if err != nil {
 					t.Fatalf("%s/%s/%s: %v", language, voice, phrase, err)

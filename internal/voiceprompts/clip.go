@@ -1,7 +1,4 @@
-// Package clipfile is the storage layout of the announcement clips embedded
-// by internal/voiceprompts: 20 ms Opus frames of 48 kHz mono speech behind a
-// small header. The client only decodes them.
-package clipfile
+package voiceprompts
 
 import (
 	"encoding/binary"
@@ -11,8 +8,10 @@ import (
 
 	"uniclog.io/sonoryx/internal/audio"
 	"uniclog.io/sonoryx/internal/domain"
-	"uniclog.io/sonoryx/internal/soundprefs"
 )
+
+// Clip layout: 20 ms Opus frames of 48 kHz mono speech behind a small header.
+// The client only decodes clips.
 
 // Phrase is one announcement text.
 type Phrase string
@@ -28,12 +27,14 @@ const (
 	Returned Phrase = "returned"
 )
 
+// FrameSamples is one 20 ms frame of a clip.
+const FrameSamples = sampleRate * 20 / 1000
+
 const (
-	SampleRate   = 48000
-	FrameSamples = SampleRate * 20 / 1000
-	// Bitrate is the rate the embedded clips were encoded at; it keeps speech
+	sampleRate = 48000
+	// bitrate is the rate the embedded clips were encoded at; it keeps speech
 	// transparent at a few kilobytes per clip.
-	Bitrate = 40000
+	bitrate = 40000
 
 	magic   = "SRXP"
 	version = 1
@@ -42,35 +43,28 @@ const (
 	// follows as a uint16 length and the Opus packet.
 	headerSize = 4 + 1 + 3 + 4 + 2
 	// maxSamples bounds a clip to 4 s; a longer one is not an announcement.
-	maxSamples = 4 * SampleRate
+	maxSamples = 4 * sampleRate
 )
 
-// Languages, Voices and Phrases list every combination a clip exists for.
-var (
-	Languages = []string{soundprefs.AnnounceLanguageRussian, soundprefs.AnnounceLanguageEnglish, soundprefs.AnnounceLanguageKyrgyz}
-	Voices    = []string{soundprefs.AnnounceVoiceFemale, soundprefs.AnnounceVoiceMale}
-	Phrases   = []Phrase{Joined, Left, Away, Returned}
-)
-
-// Name is the clip file of one phrase, for example "ru-female-joined.srxp".
-func Name(language, voice string, phrase Phrase) string {
+// clipName is the clip file of one phrase, for example "ru-female-joined.srxp".
+func clipName(language, voice string, phrase Phrase) string {
 	return fmt.Sprintf("%s-%s-%s.srxp", language, voice, phrase)
 }
 
-// Duration is the length of samples at SampleRate.
+// Duration is the playing time of a clip.
 func Duration(samples []int16) time.Duration {
-	return time.Duration(len(samples)) * time.Second / SampleRate
+	return time.Duration(len(samples)) * time.Second / sampleRate
 }
 
 func codecConfig() audio.CodecConfig {
 	return audio.CodecConfig{
-		SampleRate: SampleRate, Channels: 1, SamplesPerFrame: FrameSamples,
-		Bitrate: Bitrate, Application: domain.OpusApplicationAudio,
+		SampleRate: sampleRate, Channels: 1, SamplesPerFrame: FrameSamples,
+		Bitrate: bitrate, Application: domain.OpusApplicationAudio,
 	}
 }
 
-// Decode reads one clip of the layout above.
-func Decode(data []byte) ([]int16, error) {
+// decodeClip reads one clip of the layout above.
+func decodeClip(data []byte) ([]int16, error) {
 	if len(data) < headerSize || string(data[:4]) != magic || data[4] != version {
 		return nil, errors.New("not a voice prompt clip")
 	}

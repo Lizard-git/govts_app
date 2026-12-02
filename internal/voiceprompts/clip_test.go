@@ -1,4 +1,4 @@
-package clipfile
+package voiceprompts
 
 import (
 	"math"
@@ -10,7 +10,7 @@ import (
 // embeddedClip reads one of the clips in assets/voiceprompts.
 func embeddedClip(t *testing.T) []byte {
 	t.Helper()
-	data, err := assets.VoicePrompts.ReadFile("voiceprompts/" + Name("ru", "female", Joined))
+	data, err := assets.VoicePrompts.ReadFile("voiceprompts/" + clipName("ru", "female", Joined))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func embeddedClip(t *testing.T) []byte {
 }
 
 func TestDecodeEmbeddedClip(t *testing.T) {
-	decoded, err := Decode(embeddedClip(t))
+	decoded, err := decodeClip(embeddedClip(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,17 +43,24 @@ func TestDecodeRejectsDamagedClips(t *testing.T) {
 		"header":    data[:headerSize-1],
 	}
 	for name, damaged := range cases {
-		if _, err := Decode(damaged); err == nil {
+		if _, err := decodeClip(damaged); err == nil {
 			t.Fatalf("%s: damaged clip decoded", name)
 		}
 	}
 }
 
-func TestNameListsEveryCombination(t *testing.T) {
-	if got := Name("ky", "male", Returned); got != "ky-male-returned.srxp" {
+func TestClipName(t *testing.T) {
+	if got := clipName("ky", "male", Returned); got != "ky-male-returned.srxp" {
 		t.Fatalf("name = %q", got)
 	}
-	if len(Languages)*len(Voices)*len(Phrases) != 24 {
-		t.Fatal("clip set is not 3 languages × 2 voices × 4 phrases")
+}
+
+func TestEveryClipCombinationIsEmbedded(t *testing.T) {
+	entries, err := assets.VoicePrompts.ReadDir("voiceprompts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := len(clipLanguages) * len(clipVoices) * len(clipPhrases); len(entries) != want {
+		t.Fatalf("embedded clips = %d, want %d", len(entries), want)
 	}
 }
