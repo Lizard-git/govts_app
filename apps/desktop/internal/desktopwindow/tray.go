@@ -1,7 +1,6 @@
 package desktopwindow
 
 import (
-	_ "embed"
 	"log"
 	"runtime"
 	"sync"
@@ -10,14 +9,9 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"uniclog.io/sonoryx/apps/desktop/internal/nativeaudio"
+	desktopassets "uniclog.io/sonoryx/assets/desktop"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
 )
-
-//go:embed icons/sonoryx-tray-dark.ico
-var lightTaskbarIcon []byte
-
-//go:embed icons/sonoryx-tray-light.ico
-var darkTaskbarIcon []byte
 
 func (c *Controller) installTray(app *application.App, client *clientapp.App, service windowService, icon []byte) {
 	menu := app.NewMenu()
@@ -89,7 +83,7 @@ func (c *Controller) installTray(app *application.App, client *clientapp.App, se
 
 	tray := app.SystemTray.New()
 	if runtime.GOOS == "windows" {
-		tray.SetIcon(lightTaskbarIcon).SetDarkModeIcon(darkTaskbarIcon)
+		tray.SetIcon(desktopassets.TrayIconDark).SetDarkModeIcon(desktopassets.TrayIconLight)
 	} else {
 		tray.SetIcon(icon)
 	}

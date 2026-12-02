@@ -4,7 +4,7 @@ import type {ClientViewDTO} from "../../api";
 import {desktopAPI} from "../../api";
 import {RecentServers} from "./RecentServers";
 import {Icon} from "../../components/Icon";
-import applicationIcon from "../../components/logo.png";
+import applicationIcon from "../../../../../../assets/desktop/logo.png";
 import sonoryxSymbol from "../../components/sonoryx-symbol.svg";
 import {errorCode, errorText, rawError} from "../../locales";
 import {LocaleSwitch, useLocale} from "../../locales/Locale";

@@ -15,7 +15,7 @@
 | Клиентское ядро | `internal/clientcore/`, `internal/clientcore/internal/live/` | Жизненный цикл соединения, reconnect, состояние, UDP-запросы и обработка звука |
 | Звук | `internal/audio/`, `apps/desktop/internal/nativeaudio/` | Общие PCM, Opus, RNNoise, VAD и voice gate. Десктопный адаптер открывает устройства malgo и захватывает звук через WASAPI |
 | Озвучка | `internal/voiceprompts/`, `assets/voiceprompts/` | Голосовые фразы входа, выхода, «Отошёл» и «Вернулся»: декодирование и кэш клипов; сами клипы лежат в ресурсах |
-| Ресурсы | `assets/` | Бинарные ресурсы, встроенные в программы через `go:embed` (`assets.VoicePrompts`), отдельно от кода |
+| Ресурсы | `assets/`, `assets/desktop/` | Бинарные ресурсы, встроенные в программы через `go:embed`, отдельно от кода: голосовые клипы (`assets.VoicePrompts`); логотип и иконки трея десктопа (`assets/desktop`: `Logo`, `TrayIconDark`, `TrayIconLight`) — отдельный пакет, чтобы шлюз и сервер их не несли. Фронтенд десктопа импортирует тот же `logo.png` |
 | Экран | `apps/server/internal/media/`, `internal/mediasignal/`, `internal/clientcore/internal/screensignal/` | HTTPS signaling, WebRTC/SFU, учет потоков и подписок |
 | Файлы | `apps/desktop/internal/filequeue/`, `internal/clientcore/internal/fileclient/`, `apps/server/internal/filetransfer/` | Локальная очередь и staging, файловый HTTPS, серверное хранилище вложений |
 | Desktop UI | `apps/desktop/`, `apps/desktop/internal/wails/`, `apps/desktop/internal/desktopwindow/`, `apps/desktop/frontend/` | Wails 3, сервис для React/TypeScript, настройки и окна |
