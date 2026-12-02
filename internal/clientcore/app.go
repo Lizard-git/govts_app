@@ -23,6 +23,7 @@ import (
 	"uniclog.io/sonoryx/internal/domain"
 	"uniclog.io/sonoryx/internal/identity"
 	"uniclog.io/sonoryx/internal/protocol"
+	"uniclog.io/sonoryx/internal/soundprefs"
 	"uniclog.io/sonoryx/internal/transport/udp"
 )
 
@@ -490,6 +491,14 @@ func (a *App) SetSoundCues(cues map[string]bool) { a.state.Audio.SetSoundCues(cu
 
 func (a *App) SetSoundCue(id string, enabled bool) error {
 	return a.state.Audio.SetSoundCue(id, enabled)
+}
+
+// Announcements are the spoken join, leave, away and return settings. While
+// a phrase is on, it replaces the tone cue of another participant's event.
+func (a *App) Announcements() soundprefs.Announcements { return a.state.Audio.Announcements() }
+
+func (a *App) SetAnnouncements(value soundprefs.Announcements) error {
+	return a.state.Audio.SetAnnouncements(value)
 }
 
 func (a *App) PlayCue(kind voiceclient.NotificationSoundKind) {

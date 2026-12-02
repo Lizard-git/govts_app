@@ -335,9 +335,11 @@ func ConfigureHotkeyNotifications(s *Service, hidden func() bool, send func(titl
 	s.hotkeyMu.Unlock()
 }
 
-// ConfigureMessagePopups connects incoming chat messages to the same popup
-// window. send must enqueue the popup without waiting for a UI thread.
-func ConfigureMessagePopups(s *Service, send func(title, body string) error) {
+// ConfigureGroupedPopups connects chat messages and channel arrivals to the
+// same popup window. group is PopupGroupMessage or PopupGroupPresence; it
+// decides how popups held back during a full-screen game are summarised.
+// send must enqueue the popup without waiting for a UI thread.
+func ConfigureGroupedPopups(s *Service, send func(group, title, body string) error) {
 	s.hotkeyMu.Lock()
 	s.messagePopup = send
 	s.hotkeyMu.Unlock()

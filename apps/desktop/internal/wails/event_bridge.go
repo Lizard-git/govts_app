@@ -12,6 +12,7 @@ func StartEventBridge(ctx context.Context, app *application.App, client *clienta
 	bridgeCtx, cancel := context.WithCancel(ctx)
 	stateChanges, unsubscribeState := client.Subscribe(bridgeCtx)
 	eventChanges, unsubscribeEvents := client.SubscribeEvents(bridgeCtx)
+	members, unsubscribeMembers := client.SubscribeMembers(bridgeCtx)
 	go func() {
 		for range stateChanges {
 			app.Event.Emit("client-state-changed", true)
@@ -41,9 +42,25 @@ func StartEventBridge(ctx context.Context, app *application.App, client *clienta
 			app.Event.Emit("client-state-changed", true)
 		}
 	}()
+	// The core decides who entered the channel; the window only shows it.
+	go func() {
+		for event := range members {
+			if event.Kind == clientapp.MemberJoined {
+				app.Event.Emit("member-joined", MemberJoinedDTO{SessionID: formatUint64(event.SessionID), Name: event.Name, ChannelID: formatUint64(uint64(event.ChannelID))})
+			}
+		}
+	}()
 	return func() {
 		cancel()
 		unsubscribeState()
 		unsubscribeEvents()
+		unsubscribeMembers()
 	}
+}
+
+// MemberJoinedDTO is someone else entering the local channel.
+type MemberJoinedDTO struct {
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name"`
+	ChannelID string `json:"channelId"`
 }

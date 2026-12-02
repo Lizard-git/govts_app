@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, currentSession } from "./http";
-import type { ChatPage, ClientEvent, Send, ServerEvent, Snapshot, WebSession } from "./types";
+import type { ChatPage, ClientEvent, MemberJoined, Send, ServerEvent, Snapshot, WebSession } from "./types";
 
 type Pending = {
   resolve: (page?: ChatPage) => void;
@@ -8,7 +8,10 @@ type Pending = {
   timer: number;
 };
 
-export function useGateway(session: WebSession, expired: () => void) {
+// onMemberJoined receives the core's member events; it may change between renders.
+export function useGateway(session: WebSession, expired: () => void, onMemberJoined?: (event: MemberJoined) => void) {
+  const memberHandler = useRef(onMemberJoined);
+  memberHandler.current = onMemberJoined;
   const [view, setView] = useState<Snapshot>();
   const [events, setEvents] = useState<ClientEvent[]>([]);
   const [socketState, setSocketState] = useState<"connecting" | "online" | "retrying" | "duplicate">("connecting");
@@ -61,6 +64,10 @@ export function useGateway(session: WebSession, expired: () => void) {
         }
         if (event.type === "events") {
           setEvents((current) => [...current, ...event.events].slice(-200));
+          return;
+        }
+        if (event.type === "member-joined") {
+          memberHandler.current?.(event);
           return;
         }
         if (event.type === "snapshot") {

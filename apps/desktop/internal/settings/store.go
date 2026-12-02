@@ -40,8 +40,12 @@ type Settings struct {
 	MuteOnAway   bool    `json:"muteOnAway"`
 	DeafenOnAway bool    `json:"deafenOnAway"`
 	// SoundCues lists button cues the user turned off. A missing id stays on.
-	SoundCues     map[string]bool `json:"soundCues,omitempty"`
-	RecentServers []RecentServer  `json:"recentServers,omitempty"`
+	SoundCues map[string]bool `json:"soundCues,omitempty"`
+	// Announcements are the spoken join, leave, away and return phrases. A
+	// missing value means the defaults: every phrase on, female voice,
+	// interface language. The phrases play at the common sound volume.
+	Announcements *Announcements `json:"announcements,omitempty"`
+	RecentServers []RecentServer `json:"recentServers,omitempty"`
 	// Hotkeys maps an action to a complete physical-key shortcut.
 	// A missing or invalid entry falls back to the action's default key.
 	Hotkeys map[string]string `json:"hotkeys,omitempty"`
@@ -57,6 +61,30 @@ type Settings struct {
 	// ParticipantVolumes maps "server|local user id" to the volume of each
 	// remote user id. Zero is a muted participant; the default volume is absent.
 	ParticipantVolumes map[string]map[string]float32 `json:"participantVolumes,omitempty"`
+}
+
+// Announcements are the saved spoken phrase settings.
+type Announcements struct {
+	Join     bool   `json:"join"`
+	Leave    bool   `json:"leave"`
+	Away     bool   `json:"away"`
+	Returned bool   `json:"returned"`
+	Voice    string `json:"voice"`
+	// Language is ru, en or ky. Empty follows the interface language.
+	Language string `json:"language,omitempty"`
+}
+
+// NormalizeAnnouncements repairs unknown values of a saved setting.
+func NormalizeAnnouncements(value *Announcements) *Announcements {
+	if value == nil {
+		return nil
+	}
+	out := *value
+	out.Voice, _ = soundprefs.NormalizeAnnounceVoice(out.Voice)
+	if _, ok := soundprefs.NormalizeAnnounceLanguage(out.Language); !ok {
+		out.Language = ""
+	}
+	return &out
 }
 
 type RecentServer struct {
@@ -233,6 +261,7 @@ func (store *Store) Load() (Settings, error) {
 	persisted.Theme = NormalizeTheme(persisted.Theme)
 	persisted.SoundPack = soundprefs.NormalizeSoundPack(persisted.SoundPack)
 	persisted.SoundCues = soundprefs.NormalizeSoundCues(persisted.SoundCues)
+	persisted.Announcements = NormalizeAnnouncements(persisted.Announcements)
 	if persisted.HotkeyFormat < 2 {
 		for action, key := range persisted.Hotkeys {
 			if len(key) == 1 {

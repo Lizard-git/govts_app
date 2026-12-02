@@ -3,6 +3,7 @@ package client
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func TestScalePCMParticipantVolume(t *testing.T) {
@@ -53,9 +54,10 @@ func equalSamples(a, b []int16) bool {
 }
 
 func TestNotificationFramesArePlaybackSizedAndBounded(t *testing.T) {
-	frames := notificationFrames(NotificationSound{Kind: NotificationJoined, PlaybackEpoch: 4})
-	if len(frames) != 6 {
-		t.Fatalf("frame count = %d", len(frames))
+	frames := notificationFrames(NotificationSound{Kind: NotificationScreenStarted, PlaybackEpoch: 4})
+	want := int((NotificationCueDuration("", NotificationScreenStarted) + 19*time.Millisecond) / (20 * time.Millisecond))
+	if len(frames) != want {
+		t.Fatalf("frame count = %d, want %d", len(frames), want)
 	}
 	for _, frame := range frames {
 		if len(frame.Samples) != 960 || frame.PlaybackEpoch != 4 {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -10,6 +11,7 @@ import (
 
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/fileops"
+	"uniclog.io/sonoryx/internal/soundprefs"
 )
 
 var ErrInvalidAudioSetting = errors.New("invalid audio setting")
@@ -25,6 +27,15 @@ type AudioSettings struct {
 	SoundPack        string  `json:"soundPack"`
 	MuteOnAway       bool    `json:"muteOnAway"`
 	DeafenOnAway     bool    `json:"deafenOnAway"`
+	// Spoken join, leave, away and return phrases of other participants, at
+	// SoundVolume. These events have no tone: with its phrase off, an event
+	// is silent.
+	AnnounceJoin     bool   `json:"announceJoin"`
+	AnnounceLeave    bool   `json:"announceLeave"`
+	AnnounceAway     bool   `json:"announceAway"`
+	AnnounceReturned bool   `json:"announceReturned"`
+	AnnounceVoice    string `json:"announceVoice"`
+	AnnounceLanguage string `json:"announceLanguage"`
 }
 
 type AudioChange struct {
@@ -47,10 +58,13 @@ func (s *Session) AudioSettings() AudioSettings {
 
 func audioSnapshot(core *clientcore.App) AudioSettings {
 	view := core.Snapshot()
+	announce := view.Announcements
 	return AudioSettings{
 		Gain: view.MicrophoneGain, Noise: view.RNNoiseEnabled, NoiseSensitivity: view.RNNoiseSensitivity,
 		VAD: view.VADEnabled, VADMode: view.VADMode, VADSensitivity: view.VADSensitivity, SoundVolume: view.SoundVolume,
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
+		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned,
+		AnnounceVoice: announce.Voice, AnnounceLanguage: announce.Language,
 	}
 }
 
@@ -63,6 +77,10 @@ func (settings AudioSettings) apply(core *clientcore.App) error {
 		core.SetMicrophoneGain(settings.Gain), core.SetRNNoiseSensitivity(settings.NoiseSensitivity),
 		core.SetVADMode(settings.VADMode), core.SetVADSensitivity(settings.VADSensitivity),
 		core.SetSoundVolume(settings.SoundVolume), core.SetSoundPack(settings.SoundPack),
+		core.SetAnnouncements(soundprefs.Announcements{
+			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned,
+			Voice: settings.AnnounceVoice, Language: settings.AnnounceLanguage,
+		}),
 	)
 }
 
@@ -208,6 +226,14 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			core.SetMuteOnAway(*change.Enabled)
 		case "deafenOnAway":
 			core.SetDeafenOnAway(*change.Enabled)
+		case "announceJoin":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Join = *change.Enabled })
+		case "announceLeave":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Leave = *change.Enabled })
+		case "announceAway":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Away = *change.Enabled })
+		case "announceReturned":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Returned = *change.Enabled })
 		default:
 			return ErrInvalidAudioSetting
 		}
@@ -218,7 +244,39 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return core.SetVADMode(change.Choice)
 		case "soundPack":
 			return core.SetSoundPack(change.Choice)
+		case "announceVoice":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Voice = change.Choice })
+		case "announceLanguage":
+			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Language = change.Choice })
 		}
 	}
 	return ErrInvalidAudioSetting
+}
+
+func updateAnnouncements(core *clientcore.App, change func(*soundprefs.Announcements)) error {
+	value := core.Announcements()
+	change(&value)
+	return core.SetAnnouncements(value)
+}
+
+// PreviewAnnouncements speaks every phrase of the saved voice
+// through the session's audio. It returns at once; the phrases play over the
+// next few seconds. A new preview replaces a running one, as on desktop: the
+// phrase already playing finishes, the rest of the old preview is dropped.
+func (s *Session) PreviewAnnouncements() error {
+	if s.ctx.Err() != nil {
+		return ErrExpired
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.previewMu.Lock()
+	if s.previewCancel != nil {
+		s.previewCancel()
+	}
+	s.previewCancel = cancel
+	s.previewMu.Unlock()
+	go func() {
+		defer cancel()
+		s.Core.PlayAnnouncementPreviewInSession(ctx)
+	}()
+	return nil
 }

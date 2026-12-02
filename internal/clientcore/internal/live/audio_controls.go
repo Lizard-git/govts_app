@@ -38,6 +38,7 @@ type AudioControlState struct {
 	muteOnAway            bool
 	deafenOnAway          bool
 	soundCues             map[string]bool
+	announcements         soundprefs.Announcements
 	// soundCueView is every cue with its state. It is built once per change
 	// and shared read-only with snapshots.
 	soundCueView       map[string]bool
@@ -72,6 +73,7 @@ func NewAudioControlState(onChange func()) *AudioControlState {
 		soundPack:          DefaultSoundPack,
 		soundVolume:        DefaultSoundVolume,
 		muteOnAway:         true,
+		announcements:      soundprefs.DefaultAnnouncements(),
 		participantVolumes: make(map[uint64]float32),
 	}
 }

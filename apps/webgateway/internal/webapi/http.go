@@ -55,6 +55,7 @@ func New(cfg config.Config, sessions *session.Manager) http.Handler {
 	mux.HandleFunc("GET /api/events", h.events)
 	mux.HandleFunc("GET /api/audio", h.getAudio)
 	mux.HandleFunc("POST /api/audio", h.updateAudio)
+	mux.HandleFunc("POST /api/audio/announcement-preview", h.previewAnnouncements)
 	mux.HandleFunc("POST /api/admin", h.admin)
 	mux.HandleFunc("GET /api/admin/files", h.adminFiles)
 	mux.HandleFunc("POST /api/admin/files", h.adminFiles)

@@ -20,6 +20,7 @@ import (
 	"uniclog.io/sonoryx/apps/desktop/internal/desktopwindow"
 	"uniclog.io/sonoryx/apps/desktop/internal/settings"
 	wailsui "uniclog.io/sonoryx/apps/desktop/internal/wails"
+	desktopassets "uniclog.io/sonoryx/assets/desktop"
 	"uniclog.io/sonoryx/internal/audio"
 	clientapp "uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/logging"
@@ -30,6 +31,7 @@ func init() {
 	application.RegisterEvent[bool]("client-event-log-changed")
 	application.RegisterEvent[bool]("server-status-changed")
 	application.RegisterEvent[wailsui.AudioMeterDTO]("audio-meter")
+	application.RegisterEvent[wailsui.MemberJoinedDTO]("member-joined")
 	application.RegisterEvent[bool]("tray-screen-share")
 	application.RegisterEvent[bool]("main-window-shown")
 }
@@ -73,7 +75,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "Sonoryx",
 		Description: "Голосовой клиент Sonoryx",
-		Icon:        applicationIcon,
+		Icon:        desktopassets.Logo,
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "app.sonoryx.desktop",
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
@@ -104,7 +106,7 @@ func main() {
 		if popupStopped || popup.Load() != nil {
 			return
 		}
-		window, err := apppopup.New(applicationIcon)
+		window, err := apppopup.New(desktopassets.Logo)
 		if err != nil {
 			log.Printf("app popup unavailable: %v", err)
 			return
@@ -150,7 +152,7 @@ func main() {
 	}
 	app.OnShutdown(shutdown)
 
-	window.Install(app, client, service, fmt.Sprintf("SRX %s", applicationVersion()), applicationIcon)
+	window.Install(app, client, service, fmt.Sprintf("SRX %s", applicationVersion()), desktopassets.Logo)
 	wailsui.ConfigureHotkeyNotifications(service,
 		window.Hidden,
 		func(title, body string) error {
@@ -162,13 +164,13 @@ func main() {
 			return window.Show(title, body)
 		})
 	// A message popup stays a little longer and opens the window on a click.
-	wailsui.ConfigureMessagePopups(service, func(title, body string) error {
+	wailsui.ConfigureGroupedPopups(service, func(group, title, body string) error {
 		popupWindow := popup.Load()
 		if popupWindow == nil {
 			return nil
 		}
 		popupWindow.SetLook(apppopup.ParseLook(service.PopupLook()))
-		return popupWindow.ShowMessage(apppopup.Message{Title: title, Body: body, Lifetime: messagePopupLifetime,
+		return popupWindow.ShowMessage(apppopup.Message{Title: title, Body: body, Group: group, Lifetime: messagePopupLifetime,
 			OnClick: window.Show})
 	})
 

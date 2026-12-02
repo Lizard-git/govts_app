@@ -203,7 +203,20 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 	notificationCh := state.NotificationSounds()
 	// lastAudible is when the mixer last sent a non-silent frame.
 	var lastAudible time.Time
+	// Spoken phrases wait in pendingSpeech until their start time and then
+	// play from speech, one frame per tick on their own lane.
+	var pendingSpeech []NotificationSound
+	var speech []audio.MediaPCMFrame
+	var speechDone time.Time
 	enqueue := func(sound NotificationSound) {
+		if len(sound.Speech) > 0 {
+			if len(pendingSpeech) >= cap(state.notificationSounds) {
+				audio.SoundLogf("announcement dropped: kind=%s reason=queue_full", sound.Kind)
+				return
+			}
+			pendingSpeech = append(pendingSpeech, sound)
+			return
+		}
 		frames := notificationFrames(sound)
 		if len(frames) == 0 || len(frames) > maxEffectFrames {
 			audio.SoundLogf("sound cue dropped: kind=%s reason=length frames=%d", sound.Kind, len(frames))
@@ -240,6 +253,30 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 		if len(effects) > 0 {
 			mixer.Push(effects[0])
 			effects = effects[1:]
+		}
+		// The state schedules phrases announceGap apart; a wake pre-roll can
+		// delay one, so the gap is also kept after the phrase really ended.
+		now := time.Now()
+		if len(speech) == 0 && len(pendingSpeech) > 0 && !now.Before(pendingSpeech[0].NotBefore) && !now.Before(speechDone.Add(announceGap)) {
+			next := pendingSpeech[0]
+			pendingSpeech = pendingSpeech[1:]
+			speech = announcementFrames(next)
+			if len(speech) > 0 && time.Since(lastAudible) >= cueWakeIdle {
+				speech = append(cueWakeFrames(next.PlaybackEpoch), speech...)
+			}
+			audio.SoundLogf("announcement mixing: kind=%s frames=%d", next.Kind, len(speech))
+		}
+		if len(speech) > 0 {
+			frame := speech[0]
+			if frame.SenderID == 0 {
+				frame.SenderID = announcementSenderID
+			}
+			mixer.Push(frame)
+			speech[0] = audio.MediaPCMFrame{}
+			speech = speech[1:]
+			if len(speech) == 0 {
+				speechDone = now
+			}
 		}
 		frame, ok := mixer.Mix()
 		if !ok {

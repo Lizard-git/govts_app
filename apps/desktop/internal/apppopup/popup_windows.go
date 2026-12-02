@@ -20,8 +20,13 @@ import (
 )
 
 const (
-	wmPopupUpdate   = w32.WM_APP + 1
-	popupTimerID    = 1
+	wmPopupUpdate = w32.WM_APP + 1
+	popupTimerID  = 1
+	// fullScreenPollID checks once a second whether a deferred summary can show.
+	fullScreenPollID = 2
+	fullScreenPoll   = time.Second
+	// maxIncoming bounds popups waiting for the popup thread.
+	maxIncoming     = 64
 	defaultLifetime = 2800 * time.Millisecond
 	// BLENDFUNCTION{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA} passed by value.
 	blendSourceAlpha = 0x01ff0000
@@ -34,6 +39,8 @@ var (
 	popupClassOnce sync.Once
 	popupClassErr  error
 	alphaBlend     = windows.NewLazySystemDLL("msimg32.dll").NewProc("AlphaBlend")
+	// SHQueryUserNotificationState reports full-screen games and presentations.
+	queryUserNotificationState = windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
 )
 
 // window owns the native window and its message-loop thread.
@@ -41,13 +48,18 @@ type window struct {
 	mu      sync.Mutex
 	closed  bool
 	pending bool
-	latest  Message
-	look    Look
-	hwnd    w32.HWND
-	done    chan struct{}
+	// incoming holds popups posted since the popup thread last ran.
+	incoming []Message
+	look     Look
+	hwnd     w32.HWND
+	done     chan struct{}
 
 	// The following fields belong exclusively to the popup thread.
-	current  Message
+	current Message
+	// queue holds summaries waiting to show one after another.
+	queue    []Message
+	deferred deferredPopups
+	polling  bool
 	dpi      int
 	deadline time.Time
 	source   *image.RGBA // decoded application mark, premultiplied
@@ -125,7 +137,10 @@ func (p *window) show(message Message) error {
 	if p.closed {
 		return nil
 	}
-	p.latest = message
+	if len(p.incoming) == maxIncoming {
+		p.incoming = append(p.incoming[:0], p.incoming[1:]...)
+	}
+	p.incoming = append(p.incoming, message)
 	if !p.pending {
 		if !w32.PostMessage(p.hwnd, wmPopupUpdate, 0, 0) {
 			return errors.New("post app popup update failed")
@@ -165,20 +180,29 @@ func popupWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	switch msg {
 	case wmPopupUpdate:
 		p.mu.Lock()
-		p.current, p.pending = p.latest, false
+		incoming := p.incoming
+		p.incoming, p.pending = nil, false
 		closed := p.closed
 		p.mu.Unlock()
-		if !closed {
-			p.display()
+		if !closed && len(incoming) > 0 {
+			p.receive(incoming)
 		}
 		return 0
 	case w32.WM_TIMER:
-		if wp == popupTimerID && !time.Now().Before(p.deadline) {
-			p.hide()
+		switch wp {
+		case popupTimerID:
+			if !time.Now().Before(p.deadline) {
+				p.hide()
+				p.showNext()
+			}
+		case fullScreenPollID:
+			p.pollFullScreen()
 		}
 		return 0
 	case w32.WM_LBUTTONUP:
 		p.hide()
+		// The click opens Sonoryx, where the rest of the summary is visible.
+		p.queue = nil
 		if click := p.current.OnClick; click != nil {
 			go click()
 		}
@@ -199,6 +223,61 @@ func popupWindowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 }
 
 func (p *window) px(value int) int { return (value*p.dpi + 48) / 96 }
+
+// receive shows the newest of the popups posted together, as before. While
+// an exclusive full-screen application runs, a topmost window would take
+// the display from it and minimise it, so the popups are kept instead and
+// shown as a summary once it has closed or minimised.
+func (p *window) receive(incoming []Message) {
+	if exclusiveFullScreen() {
+		p.hide()
+		p.deferAll(append(p.queue, incoming...))
+		p.queue = nil
+		return
+	}
+	p.current = incoming[len(incoming)-1]
+	p.display()
+}
+
+// deferAll keeps messages for the summary and polls until the exclusive
+// full-screen application is gone. Summaries still waiting go back too.
+func (p *window) deferAll(messages []Message) {
+	if p.deferred.empty() {
+		log.Printf("app popup deferred: exclusive full-screen application")
+	}
+	for _, message := range messages {
+		p.deferred.add(message)
+	}
+	if !p.polling && w32.SetTimer(p.hwnd, fullScreenPollID, uint32(fullScreenPoll/time.Millisecond), 0) != 0 {
+		p.polling = true
+	}
+}
+
+func (p *window) pollFullScreen() {
+	if exclusiveFullScreen() {
+		return
+	}
+	w32.KillTimer(p.hwnd, fullScreenPollID)
+	p.polling = false
+	summary := p.deferred.summary()
+	log.Printf("app popup summary: popups=%d", len(summary))
+	p.queue = append(summary, p.queue...)
+	p.showNext()
+}
+
+// showNext shows the next waiting summary, one at a time.
+func (p *window) showNext() {
+	if len(p.queue) == 0 {
+		return
+	}
+	if exclusiveFullScreen() {
+		p.deferAll(p.queue)
+		p.queue = nil
+		return
+	}
+	p.current, p.queue = p.queue[0], p.queue[1:]
+	p.display()
+}
 
 func (p *window) display() {
 	// Follow the monitor the user is working on; respect taskbars on any edge.
@@ -233,6 +312,23 @@ func (p *window) display() {
 	w32.InvalidateRect(p.hwnd, nil, false)
 	w32.ShowWindow(p.hwnd, w32.SW_SHOWNOACTIVATE)
 	w32.UpdateWindow(p.hwnd)
+}
+
+// User notification states of SHQueryUserNotificationState.
+const (
+	qunsRunningD3DFull   = 3 // an exclusive Direct3D full-screen application
+	qunsPresentationMode = 4
+)
+
+// exclusiveFullScreen reports an exclusive full-screen game or a running
+// presentation. A borderless or windowed game reports QUNS_BUSY or nothing
+// and keeps its popups: a topmost window only covers part of it.
+func exclusiveFullScreen() bool {
+	var state uint32
+	if result, _, _ := queryUserNotificationState.Call(uintptr(unsafe.Pointer(&state))); result != 0 {
+		return false
+	}
+	return state == qunsRunningD3DFull || state == qunsPresentationMode
 }
 
 func (p *window) hide() {

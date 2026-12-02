@@ -313,7 +313,8 @@
         { "$ref": "#/$defs/snapshot" },
         { "$ref": "#/$defs/success" },
         { "$ref": "#/$defs/failure" },
-        { "$ref": "#/$defs/eventBatch" }
+        { "$ref": "#/$defs/eventBatch" },
+        { "$ref": "#/$defs/memberJoined" }
       ]
     },
     "snapshot": {
@@ -601,6 +602,23 @@
           "maximum": 65535
         },
         "mine": { "type": "boolean" }
+      }
+    },
+    "memberJoined": {
+      "type": "object",
+      "description": "Someone else entered the local channel. Sent by the client core; the first view, a reconnect and a move of our own send nothing. The page decides whether to notify.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "sessionId",
+        "name",
+        "channelId"
+      ],
+      "properties": {
+        "type": { "const": "member-joined" },
+        "sessionId": { "$ref": "#/$defs/nonzero" },
+        "name": { "type": "string" },
+        "channelId": { "$ref": "#/$defs/nonzero" }
       }
     },
     "eventBatch": {

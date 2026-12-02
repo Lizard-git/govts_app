@@ -42,7 +42,18 @@ export class ChatStore {
     dialogs: ChatDialogDTO[] = [];
     dialogError = "";
     dialogHasMore = false;
+    // True after the first dialog page arrived; the list shows "loading" until then.
+    dialogsLoaded = false;
     private dialogCursor = "0";
+    // Dialog pages go in user ID order, so a new direct message is found by comparing each
+    // dialog's latest message ID with the one seen before. The first full pass over the pages
+    // only records them: what was there at connection time raises no popup.
+    private dialogLatest = new Map<string, string>();
+    private dialogSeed: string | null = "0";
+    private dialogWatermark = "0";
+    // Message IDs already announced, so the dialog list and an open conversation that both
+    // bring the same message raise one popup.
+    private announced = new Set<string>();
     private listeners = new Set<() => void>();
     private contentListeners = new Set<() => void>();
     private conversations = new Map<string, Conversation>();
@@ -61,6 +72,7 @@ export class ChatStore {
     private lastReactionAt = 0;
     private listing = false;
     private disposed = false;
+    get isDisposed() { return this.disposed; }
     private connected = false;
     private epoch = 0;
     private lifecycle = new AbortController();
@@ -69,9 +81,10 @@ export class ChatStore {
     private pausedUntil = 0;
     private nextSyncAt = 0;
     private scheduled = false;
-    private watched = new Map<string, {target: ChatTarget; count: number}>();
+    // A visit starts when a conversation becomes watched; leaving and returning starts a new one.
+    private watched = new Map<string, {target: ChatTarget; count: number; visit: number}>();
+    private visits = 0;
     private readQueue = new Map<string, {target: ChatTarget; id: string}>();
-    private dismissedDialogs = new Map<string, string>();
     private timer: number;
     private changeTimer = 0;
     private lastChangeSyncAt = 0;
@@ -146,7 +159,7 @@ export class ChatStore {
     }
     watch(target: ChatTarget) {
         const key = keyOf(target), entry = this.watched.get(key);
-        this.watched.set(key, {target, count: (entry?.count ?? 0) + 1});
+        this.watched.set(key, {target, count: (entry?.count ?? 0) + 1, visit: entry?.visit ?? ++this.visits});
         this.nextSyncAt = 0;
         return () => {
             const entry = this.watched.get(key);
@@ -154,12 +167,14 @@ export class ChatStore {
             else this.watched.delete(key);
         };
     }
-    dismissDialog(userId: string) {
-        const c = this.conversation({kind: "direct", id: userId});
-        const latest = maxID(this.dialogs.find((d) => d.userId === userId)?.latestId ?? "0", c.messages[c.messages.length - 1]?.id ?? c.cursor);
-        this.dismissedDialogs.set(userId, latest);
+    // The server reads a channel chat only to its current members, and the current channel is
+    // always watched. A read started during a visit that has since ended (paced in the queue or
+    // in flight when the user moved on) is answered "only for members of the current channel":
+    // it says nothing about that chat.
+    private left(target: ChatTarget, visit: number | undefined) {
+        return target.kind === "channel" && visit !== undefined && this.watched.get(keyOf(target))?.visit !== visit;
     }
-    shouldOpenDialog(dialog: ChatDialogDTO) { return dialog.unread > 0 && compare(dialog.latestId, this.dismissedDialogs.get(dialog.userId) ?? "0") > 0; }
+    private visitOf(target: ChatTarget) { return this.watched.get(keyOf(target))?.visit; }
     // Dialogs stay on the five-second cycle; an announced change refreshes conversations only.
     private async reconcile(conversationsOnly = false) {
         void this.finishAttachments();
@@ -227,8 +242,11 @@ export class ChatStore {
         // A pin is a user action like a reaction and shares its lane.
         const reaction = operation === "react" || operation === "pin", userAction = reaction || operation === "send";
         const epoch = this.epoch, signal = this.lifecycle.signal;
+        // A channel read waiting its turn is dropped once the user leaves the channel.
+        const read = operation === "history" || operation === "changes" || operation === "pins";
+        const visit = target ? this.visitOf(target) : undefined;
         const check = () => {
-            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted) throw new Error(errorCode("chat-session-ended"));
+            if (this.disposed || !this.connected || epoch !== this.epoch || signal.aborted || (read && target && this.left(target, visit))) throw new Error(errorCode("chat-session-ended"));
         };
         const run = async () => {
             check();
@@ -258,6 +276,12 @@ export class ChatStore {
         else this.requestTail = result.catch(() => undefined);
         return result;
     }
+    private announce(messages: ChatMessageDTO[]) {
+        const fresh = messages.filter((m) => !this.announced.has(m.id));
+        for (const m of fresh) this.announced.add(m.id);
+        while (this.announced.size > 1024) this.announced.delete(this.announced.values().next().value!);
+        if (fresh.length) this.onMessageReceived(fresh);
+    }
     private merge(c: Conversation, page: ChatPageDTO, history = false, older = false, changes = false) {
         // Most polls bring nothing; keeping the array keeps the rows and the sort untouched.
         if (!page.messages?.length) {
@@ -280,7 +304,7 @@ export class ChatStore {
             if (!frozen || messages.has(m.id)) messages.set(m.id, m);
             else c.newMessages = true;
         }
-        if (received.length) this.onMessageReceived(received);
+        this.announce(received);
         const sorted = [...messages.values()].sort((a, b) => compare(a.id, b.id));
         if (older && sorted.length > 500) { c.messages = sorted.slice(0, 500); c.olderWindow = true; }
         else c.messages = sorted.slice(-500);
@@ -295,7 +319,7 @@ export class ChatStore {
         const key = keyOf(target);
         if (this.busy.has(key)) return;
         const c = this.conversation(target);
-        const epoch = this.epoch;
+        const epoch = this.epoch, visit = this.visitOf(target);
         // A poll over loaded history is invisible unless it finds something.
         const quiet = background && c.loaded && !older;
         const before = quiet ? visibleState(c) : "";
@@ -328,7 +352,8 @@ export class ChatStore {
             }
             c.error = "";
         } catch (e) {
-            if (!this.disposed && epoch === this.epoch) {
+            // An unloaded channel left mid-load reloads on the next visit; an error now would greet it.
+            if (!this.disposed && epoch === this.epoch && !this.left(target, visit)) {
                 if (!background || !c.loaded) c.error = chatError(e);
                 else this.invalidate();
             }
@@ -360,7 +385,8 @@ export class ChatStore {
         if (this.listing || this.disposed || !this.connected) return;
         this.listing = true;
         const epoch = this.epoch;
-        const before = JSON.stringify([this.dialogs, this.dialogError, this.dialogHasMore]);
+        const state = () => JSON.stringify([this.dialogs, this.dialogError, this.dialogHasMore, this.dialogsLoaded]);
+        let before = state();
         try {
             const result = new Map<string, ChatDialogDTO>(this.dialogs.map((d) => [d.userId, d]));
             const cursor = more || this.dialogHasMore ? this.dialogCursor : "0";
@@ -371,6 +397,10 @@ export class ChatStore {
             if (page.hasMore) this.invalidate();
             this.dialogs = [...result.values()].sort((a, b) => compare(b.latestId, a.latestId)).slice(0, 256);
             this.dialogError = "";
+            this.dialogsLoaded = true;
+            // The list shows at once; reading the text for a popup can take a few paced requests.
+            if (before !== state()) {before = state(); this.notify();}
+            await this.announceDialogs(page.dialogs ?? [], page.hasMore, epoch);
         } catch (e) {
             if (!this.disposed && this.connected && epoch === this.epoch) {
                 if (!background) this.dialogError = chatError(e);
@@ -379,8 +409,39 @@ export class ChatStore {
         }
         finally {
             this.listing = false;
-            if (before !== JSON.stringify([this.dialogs, this.dialogError, this.dialogHasMore])) this.notify();
+            if (before !== state()) this.notify();
         }
+    }
+
+    // A direct conversation is read only while its tab is open, so a message from someone
+    // whose chat is closed is found here, on the dialog cycle. Its text comes from the latest
+    // history page; an open and loaded conversation announces its messages itself.
+    private async announceDialogs(dialogs: ChatDialogDTO[], hasMore: boolean, epoch: number) {
+        if (this.dialogSeed !== null) {
+            for (const d of dialogs) {this.dialogLatest.set(d.userId, d.latestId); this.dialogSeed = maxID(this.dialogSeed, d.latestId);}
+            if (!hasMore) {this.dialogWatermark = this.dialogSeed; this.dialogSeed = null;}
+            return;
+        }
+        const updated: {target: ChatTarget; since: string}[] = [];
+        for (const d of dialogs) {
+            const since = this.dialogLatest.get(d.userId) ?? this.dialogWatermark;
+            this.dialogLatest.set(d.userId, maxID(since, d.latestId));
+            if (d.unread === 0 || compare(d.latestId, since) <= 0) continue;
+            const target: ChatTarget = {kind: "direct", id: d.userId}, c = this.conversations.get(keyOf(target));
+            if (c?.loaded && (this.watched.has(keyOf(target)) || compare(c.messages[c.messages.length - 1]?.id ?? "0", d.latestId) >= 0)) continue;
+            updated.push({target, since});
+        }
+        while (this.dialogLatest.size > 1024) this.dialogLatest.delete(this.dialogLatest.keys().next().value!);
+        const received: ChatMessageDTO[] = [];
+        // A burst from many people costs a few reads; the popup shows the latest message anyway.
+        for (const {target, since} of updated.slice(0, 3)) {
+            if (epoch !== this.epoch || !this.connected) break;
+            try {
+                const page = await this.request("history", target);
+                received.push(...(page.messages ?? []).filter((m) => m.senderId !== this.userId && !m.deleted && compare(m.id, since) > 0));
+            } catch { /* A popup is a hint; the unread count in the list still shows the message. */ }
+        }
+        this.announce(received.sort((a, b) => compare(a.id, b.id)));
     }
 
     async latest(target: ChatTarget) {
@@ -535,7 +596,7 @@ export class ChatStore {
         const c = this.conversation(target), key = keyOf(target);
         if (c.messages.some((m) => m.id === id)) return true;
         if (this.busy.has(key) || this.disposed || !this.connected) return false;
-        const epoch = this.epoch;
+        const epoch = this.epoch, visit = this.visitOf(target);
         this.busy.add(key); c.loading = true; this.notify();
         try {
             const before = await this.request("history", target, {cursor: (BigInt(id) + 1n).toString()});
@@ -552,7 +613,7 @@ export class ChatStore {
             c.error = "";
             return true;
         } catch (e) {
-            if (!this.disposed && epoch === this.epoch) c.error = chatError(e);
+            if (!this.disposed && epoch === this.epoch && !this.left(target, visit)) c.error = chatError(e);
             return false;
         } finally {
             c.loading = false; this.busy.delete(key);

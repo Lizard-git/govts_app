@@ -52,7 +52,7 @@ type Service struct {
 	hotkeyNotifier        *hotkeyNotifier
 	hotkeyNotices         map[string]string
 	popupLook             map[string]string
-	messagePopup          func(title, body string) error // guarded by hotkeyMu
+	messagePopup          func(group, title, body string) error // guarded by hotkeyMu
 }
 
 func NewService(client *clientapp.App) *Service {
@@ -141,6 +141,7 @@ func (s *Service) Snapshot() ClientViewDTO {
 	dto := viewDTO(s.client.Snapshot(), s.client.LastError())
 	dto.ServerIdentityChange = s.client.ServerIdentityChange()
 	dto.ChatContext = s.client.ChatContext() + "|" + dto.UserID
+	dto.Announcements = s.announcementsDTO(s.client.Announcements())
 	s.recordServerVisit(dto)
 	return dto
 }

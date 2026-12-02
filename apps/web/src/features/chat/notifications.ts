@@ -20,3 +20,23 @@ export function notifyWhenHidden(title: string, body: string, tag: string) {
   try { new Notification(title, { body, tag, icon: "/sonoryx.svg" }); }
   catch { /* The browser can deny delivery while preserving chat. */ }
 }
+
+// Notices of someone entering the channel are off until the user turns them
+// on, and they need the message notifications above for the permission.
+const memberKey = "sonoryx.web.notify.members";
+
+export function memberNotificationsEnabled() {
+  try { return localStorage.getItem(memberKey) === "1"; }
+  catch { return false; }
+}
+
+export function setMemberNotifications(enabled: boolean) {
+  try {
+    if (enabled) localStorage.setItem(memberKey, "1");
+    else localStorage.removeItem(memberKey);
+  } catch { /* The choice then lasts for this page only. */ }
+}
+
+export function notifyMemberJoined(name: string, channelName: string, channelId: string) {
+  if (memberNotificationsEnabled()) notifyWhenHidden(name, `Теперь в канале «${channelName}»`, "sonoryx-presence-" + channelId);
+}

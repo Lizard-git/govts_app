@@ -10,7 +10,7 @@ import (
 func TestMessagePopupShowsOnlyWhileWindowIsInactive(t *testing.T) {
 	s := NewService(nil)
 	var shown [][2]string
-	ConfigureMessagePopups(s, func(title, body string) error {
+	ConfigureGroupedPopups(s, func(_, title, body string) error {
 		shown = append(shown, [2]string{title, body})
 		return nil
 	})
@@ -38,7 +38,7 @@ func TestMessagePopupWithoutWindowOrWithFailedSendIsHarmless(t *testing.T) {
 	s := NewService(nil)
 	s.SetHotkeyWindowInactive(true)
 	s.showMessagePopup("bob", "hello") // No popup window configured yet.
-	ConfigureMessagePopups(s, func(string, string) error { return errors.New("closed") })
+	ConfigureGroupedPopups(s, func(string, string, string) error { return errors.New("closed") })
 	s.showMessagePopup("bob", "hello")
 }
 
