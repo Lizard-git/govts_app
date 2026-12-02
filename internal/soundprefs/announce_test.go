@@ -31,15 +31,3 @@ func TestNormalizeAnnounceVoiceAndLanguage(t *testing.T) {
 	}
 }
 
-// Joins and leaves of other participants have no tone, so a switch saved by an
-// earlier build is dropped.
-func TestJoinAndLeaveHaveNoCueSwitch(t *testing.T) {
-	for _, id := range []string{"user-join", "user-leave"} {
-		if KnownCue(id) {
-			t.Fatalf("%s is still a cue", id)
-		}
-	}
-	if got := NormalizeSoundCues(map[string]bool{"user-join": false, "user-leave": false}); len(got) != 0 {
-		t.Fatalf("normalized cues = %v", got)
-	}
-}

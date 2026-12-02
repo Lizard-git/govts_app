@@ -26,8 +26,8 @@ type MemberEvent struct {
 	ChannelID domain.ChannelID
 }
 
-// memberEventBuffer bounds events waiting for one slow subscriber; the oldest
-// one is dropped first.
+// memberEventBuffer is how many events wait for one subscriber. When the
+// buffer is full, the event that has waited longest makes room for the new one.
 const memberEventBuffer = 32
 
 // SubscribeMembers streams member events until ctx ends or the returned
