@@ -2,15 +2,15 @@ package clipfile
 
 import (
 	"math"
-	"os"
-	"path/filepath"
 	"testing"
+
+	"uniclog.io/sonoryx/assets"
 )
 
-// embeddedClip reads one of the clips internal/voiceprompts embeds.
+// embeddedClip reads one of the clips in assets/voiceprompts.
 func embeddedClip(t *testing.T) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "clips", Name("ru", "female", Joined)))
+	data, err := assets.VoicePrompts.ReadFile("voiceprompts/" + Name("ru", "female", Joined))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,18 +1,19 @@
-// Package voiceprompts holds the prerecorded spoken announcements that the
-// client plays when another participant enters or leaves the local channel.
+// Package voiceprompts plays back the prerecorded spoken announcements that
+// the client speaks when another participant enters, leaves, steps away or
+// comes back in the local channel.
 //
 // Every clip is one phrase in one language and voice (see clipfile for the
-// layout). The whole set is about a hundred kilobytes, so it is embedded into
-// every client binary and needs no network or text-to-speech engine at run
-// time.
+// layout). The clips live in assets/voiceprompts; the whole set is under
+// 200 kilobytes, so it is embedded into every client binary and needs no
+// network or text-to-speech engine at run time.
 package voiceprompts
 
 import (
-	"embed"
 	"fmt"
 	"sync"
 	"time"
 
+	"uniclog.io/sonoryx/assets"
 	"uniclog.io/sonoryx/internal/soundprefs"
 	"uniclog.io/sonoryx/internal/voiceprompts/clipfile"
 )
@@ -27,9 +28,6 @@ const (
 	SampleRate   = clipfile.SampleRate
 	FrameSamples = clipfile.FrameSamples
 )
-
-//go:embed clips/*.srxp
-var clips embed.FS
 
 var (
 	cacheMu sync.Mutex
@@ -48,7 +46,7 @@ func PCM(language, voice string, phrase Phrase) ([]int16, error) {
 	if samples, ok := cache[name]; ok {
 		return samples, nil
 	}
-	data, err := clips.ReadFile("clips/" + name)
+	data, err := assets.VoicePrompts.ReadFile("voiceprompts/" + name)
 	if err != nil {
 		return nil, fmt.Errorf("voice prompt %s: %w", name, err)
 	}
