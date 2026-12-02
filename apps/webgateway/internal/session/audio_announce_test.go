@@ -22,7 +22,7 @@ func TestAnnouncementSettingsDefaultsAndPersist(t *testing.T) {
 	if !got.AnnounceJoin || !got.AnnounceLeave || !got.AnnounceAway || !got.AnnounceReturned {
 		t.Fatalf("defaults = %+v", got)
 	}
-	if got.AnnounceVoice != "female" || got.AnnounceLanguage != "ru" {
+	if !got.CueJoin || !got.CueLeave || got.AnnounceVoice != "female" || got.AnnounceLanguage != "ru" {
 		t.Fatalf("defaults = %+v", got)
 	}
 	off := false
@@ -31,6 +31,7 @@ func TestAnnouncementSettingsDefaultsAndPersist(t *testing.T) {
 		{Name: "announceReturned", Enabled: &off},
 		{Name: "announceVoice", Choice: "male"},
 		{Name: "announceLanguage", Choice: "ky"},
+		{Name: "cueLeave", Enabled: &off},
 	}
 	for _, change := range changes {
 		if err := first.UpdateAudio(change); err != nil {
@@ -42,7 +43,7 @@ func TestAnnouncementSettingsDefaultsAndPersist(t *testing.T) {
 	second.loadAudioProfile()
 	got = second.AudioSettings()
 	if got.AnnounceAway || got.AnnounceReturned || !got.AnnounceJoin ||
-		got.AnnounceVoice != "male" || got.AnnounceLanguage != "ky" {
+		got.AnnounceVoice != "male" || got.AnnounceLanguage != "ky" || got.CueLeave || !got.CueJoin {
 		t.Fatalf("restored = %+v", got)
 	}
 }
@@ -51,7 +52,6 @@ func TestAnnouncementSettingsRejectInvalidValues(t *testing.T) {
 	s := announceTestSession(t, filepath.Join(t.TempDir(), "web.settings.json"))
 	for _, change := range []AudioChange{
 		{Name: "announceVolume", Number: new(float32)},
-		{Name: "cueJoin", Enabled: new(bool)},
 		{Name: "announceVoice", Choice: "robot"},
 		{Name: "announceLanguage", Choice: "de"},
 	} {

@@ -102,14 +102,21 @@ func TestAnnouncementStreakResetsAfterCooldownAndChannelChange(t *testing.T) {
 	}
 }
 
-func TestJoinAndLeaveAreSpokenNeverToned(t *testing.T) {
+// toneThenPhrase reports whether notices are the tone of kind followed by its
+// spoken phrase.
+func toneThenPhrase(notices []NotificationSound, kind NotificationSoundKind) bool {
+	return len(notices) == 2 && notices[0].Kind == kind && len(notices[0].Speech) == 0 &&
+		notices[1].Kind == kind && len(notices[1].Speech) > 0
+}
+
+func TestJoinAndLeavePlayToneThenPhrase(t *testing.T) {
 	s := liveTestState()
 	gen := s.Generation()
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 11, SessionID: 2, ChannelID: 2}) {
 		t.Fatal("move out was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) == 0 || notices[0].Kind != NotificationLeft {
-		t.Fatalf("leave with announcement on: %+v", notices)
+	if notices := drainNotices(s); !toneThenPhrase(notices, NotificationLeft) {
+		t.Fatalf("leave: %+v", notices)
 	}
 
 	settings := s.Audio.Announcements()
@@ -120,8 +127,22 @@ func TestJoinAndLeaveAreSpokenNeverToned(t *testing.T) {
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 12, SessionID: 2, ChannelID: 1}) {
 		t.Fatal("move in was not applied")
 	}
+	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) != 0 || notices[0].Kind != NotificationJoined {
+		t.Fatalf("join with announcement off should play only the tone: %+v", notices)
+	}
+
+	if err := s.Audio.SetSoundCue(soundprefs.CueUserJoin, false); err != nil {
+		t.Fatal(err)
+	}
+	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 13, SessionID: 2, ChannelID: 2}) {
+		t.Fatal("second move out was not applied")
+	}
+	drainNotices(s)
+	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 14, SessionID: 2, ChannelID: 1}) {
+		t.Fatal("second move in was not applied")
+	}
 	if notices := drainNotices(s); len(notices) != 0 {
-		t.Fatalf("join with announcement off should be silent: %+v", notices)
+		t.Fatalf("join with tone and announcement off should be silent: %+v", notices)
 	}
 }
 
@@ -129,21 +150,21 @@ func TestAwayAndReturnAnnouncedOnlyForOthers(t *testing.T) {
 	s := liveTestState()
 	s.PlayNotification(NotificationAway)
 	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) != 0 {
-		t.Fatalf("own away button should play the tone: %+v", notices)
+		t.Fatalf("own away button should play only the tone: %+v", notices)
 	}
 
 	gen := s.Generation()
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantPresence, Revision: 11, SessionID: 2, Away: true}) {
 		t.Fatal("away was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) == 0 || notices[0].Kind != NotificationAway {
-		t.Fatalf("peer away should be spoken: %+v", notices)
+	if notices := drainNotices(s); !toneThenPhrase(notices, NotificationAway) {
+		t.Fatalf("peer away: %+v", notices)
 	}
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantPresence, Revision: 12, SessionID: 2, Away: false}) {
 		t.Fatal("return was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) == 0 || notices[0].Kind != NotificationReturned {
-		t.Fatalf("peer return should be spoken: %+v", notices)
+	if notices := drainNotices(s); !toneThenPhrase(notices, NotificationReturned) {
+		t.Fatalf("peer return: %+v", notices)
 	}
 
 	settings := s.Audio.Announcements()
@@ -154,8 +175,8 @@ func TestAwayAndReturnAnnouncedOnlyForOthers(t *testing.T) {
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantPresence, Revision: 13, SessionID: 2, Away: true}) {
 		t.Fatal("second away was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 0 {
-		t.Fatalf("peer away with announcement off should be silent: %+v", notices)
+	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) != 0 || notices[0].Kind != NotificationAway {
+		t.Fatalf("peer away with announcement off should play only the tone: %+v", notices)
 	}
 }
 

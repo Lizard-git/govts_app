@@ -21,6 +21,8 @@ interface AudioConfig {
   announceReturned: boolean;
   announceVoice: string;
   announceLanguage: string;
+  cueJoin: boolean;
+  cueLeave: boolean;
 }
 
 type Section = "microphone" | "playback" | "interface" | "behavior";
@@ -76,7 +78,7 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
     }
   }
 
-  const toggle = (name: "noise" | "vad" | "muteOnAway" | "deafenOnAway" | "announceJoin" | "announceLeave" | "announceAway" | "announceReturned", label: string) =>
+  const toggle = (name: "noise" | "vad" | "muteOnAway" | "deafenOnAway" | "announceJoin" | "announceLeave" | "announceAway" | "announceReturned" | "cueJoin" | "cueLeave", label: string) =>
     <Toggle checked={!!settings?.[name]} disabled={pending} onChange={(enabled) => void apply({ name, enabled })}>{label}</Toggle>;
   const slider = (name: "gain" | "noiseSensitivity" | "vadSensitivity" | "soundVolume", label: string, max = 1, disabled = false) =>
     <label>{label}<AudioRange value={settings?.[name] ?? 0} max={max} disabled={pending || disabled}
@@ -116,7 +118,9 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
           {settings && slider("soundVolume", "Громкость звуков Sonoryx")}
           {settings && <>
             <strong className="settings-subheading">Озвучка входа и выхода</strong>
-            <p className="empty">Голос сообщает, когда другой участник заходит в ваш канал, выходит из него, отходит или возвращается. Фразы звучат с громкостью звуков Sonoryx. Три фразы подряд звучат в полную громкость, четвёртая — тише, дальше озвучка молчит, пока не наступит пауза в 5 секунд. Выключенное событие проходит без звука.</p>
+            <p className="empty">Голос сообщает, когда другой участник заходит в ваш канал, выходит из него, отходит или возвращается. Сначала звучит короткий сигнал события, затем фраза; громкость — как у звуков Sonoryx. Три фразы подряд звучат в полную громкость, четвёртая — тише, дальше озвучка молчит, пока не наступит пауза в 5 секунд; на сигналы это ограничение не действует.</p>
+            {toggle("cueJoin", "Сигнал входа")}
+            {toggle("cueLeave", "Сигнал выхода")}
             {toggle("announceJoin", "Озвучивать вход — «Пользователь в канале»")}
             {toggle("announceLeave", "Озвучивать выход — «Пользователь вышел»")}
             {toggle("announceAway", "Озвучивать «Отошёл» — «Пользователь отошёл»")}

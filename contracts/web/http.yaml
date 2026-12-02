@@ -347,7 +347,7 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage] }
+                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage, cueJoin, cueLeave] }
                 enabled: { type: boolean }
                 number: { type: number }
                 choice: { type: string }

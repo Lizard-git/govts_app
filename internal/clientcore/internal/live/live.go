@@ -99,14 +99,6 @@ func (s *State) queueNotificationSoundLocked(sound NotificationSoundKind) {
 // Every cue logs one line on its way to the mixer, so a missing sound can be
 // told apart from a skipped, dropped or never-triggered one in client.log.
 func (s *State) enqueueCueLocked(sound NotificationSoundKind, preview bool) {
-	// Join and leave have no tone: they are spoken, or silent when the
-	// phrase is off.
-	if sound == NotificationJoined || sound == NotificationLeft {
-		if !preview {
-			s.queueAnnouncementLocked(sound)
-		}
-		return
-	}
 	if !preview && !s.Audio.CueEnabled(sound) {
 		audio.SoundLogf("sound cue skipped: kind=%s reason=disabled", sound)
 		return
@@ -237,22 +229,17 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 			left = true
 		}
 	}
-	if joined {
-		s.queueRecoveredCueLocked(NotificationJoined)
-	}
 	for _, p := range arrived {
 		s.publishJoinedLocked(p, local)
 	}
-	if left {
-		s.queueRecoveredCueLocked(NotificationLeft)
-	}
-	if away {
-		audio.SoundLogf("announcement recovered from snapshot: kind=%s", NotificationAway)
-		s.queueAnnouncementLocked(NotificationAway)
-	}
-	if returned {
-		audio.SoundLogf("announcement recovered from snapshot: kind=%s", NotificationReturned)
-		s.queueAnnouncementLocked(NotificationReturned)
+	for _, event := range []struct {
+		happened bool
+		kind     NotificationSoundKind
+	}{{joined, NotificationJoined}, {left, NotificationLeft}, {away, NotificationAway}, {returned, NotificationReturned}} {
+		if event.happened {
+			audio.SoundLogf("sound cue recovered from snapshot: kind=%s", event.kind)
+			s.queuePeerEventLocked(event.kind)
+		}
 	}
 }
 
@@ -629,10 +616,10 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 		delete(s.volumeResolved, removeVolumeID)
 	}
 	s.applySavedVolumesLocked()
-	if notification == NotificationAway || notification == NotificationReturned {
-		// Only another participant stepping away or coming back sets them here;
-		// they are spoken, never toned.
-		s.queueAnnouncementLocked(notification)
+	if isPeerEvent(notification) {
+		// Joins, leaves and presence changes reach here only for another
+		// participant of the local channel.
+		s.queuePeerEventLocked(notification)
 	} else if notification != 0 {
 		s.queueNotificationSoundLocked(notification)
 	}
