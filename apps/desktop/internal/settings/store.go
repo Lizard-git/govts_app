@@ -3,7 +3,6 @@ package clientsettings
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -43,9 +42,8 @@ type Settings struct {
 	// SoundCues lists button cues the user turned off. A missing id stays on.
 	SoundCues map[string]bool `json:"soundCues,omitempty"`
 	// Announcements are the spoken join, leave, away and return phrases. A
-	// missing value means the defaults: joins and leaves on, away and return
-	// off, volume 0.5, female voice,
-	// interface language.
+	// missing value means the defaults: every phrase on, female voice,
+	// interface language. The phrases play at the common sound volume.
 	Announcements *Announcements `json:"announcements,omitempty"`
 	RecentServers []RecentServer `json:"recentServers,omitempty"`
 	// Hotkeys maps an action to a complete physical-key shortcut.
@@ -67,27 +65,21 @@ type Settings struct {
 
 // Announcements are the saved spoken phrase settings.
 type Announcements struct {
-	Join  bool `json:"join"`
-	Leave bool `json:"leave"`
-	// Away speaks another participant stepping away. Missing means off.
-	Away *bool `json:"away,omitempty"`
-	// Returned speaks another participant coming back. Missing means off.
-	Returned *bool   `json:"returned,omitempty"`
-	Volume   float32 `json:"volume"`
-	Voice    string  `json:"voice"`
+	Join     bool   `json:"join"`
+	Leave    bool   `json:"leave"`
+	Away     bool   `json:"away"`
+	Returned bool   `json:"returned"`
+	Voice    string `json:"voice"`
 	// Language is ru, en or ky. Empty follows the interface language.
 	Language string `json:"language,omitempty"`
 }
 
-// NormalizeAnnouncements repairs out-of-range values of a saved setting.
+// NormalizeAnnouncements repairs unknown values of a saved setting.
 func NormalizeAnnouncements(value *Announcements) *Announcements {
 	if value == nil {
 		return nil
 	}
 	out := *value
-	if math.IsNaN(float64(out.Volume)) || out.Volume < 0 || out.Volume > 1 {
-		out.Volume = soundprefs.DefaultAnnounceVolume
-	}
 	out.Voice, _ = soundprefs.NormalizeAnnounceVoice(out.Voice)
 	if _, ok := soundprefs.NormalizeAnnounceLanguage(out.Language); !ok {
 		out.Language = ""

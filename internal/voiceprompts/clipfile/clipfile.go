@@ -1,7 +1,6 @@
 // Package clipfile is the storage layout of the announcement clips embedded
 // by internal/voiceprompts: 20 ms Opus frames of 48 kHz mono speech behind a
-// small header. The client only decodes; Encode writes a clip in the same
-// layout.
+// small header. The client only decodes them.
 package clipfile
 
 import (
@@ -32,7 +31,8 @@ const (
 const (
 	SampleRate   = 48000
 	FrameSamples = SampleRate * 20 / 1000
-	// Bitrate keeps speech transparent at a few kilobytes per clip.
+	// Bitrate is the rate the embedded clips were encoded at; it keeps speech
+	// transparent at a few kilobytes per clip.
 	Bitrate = 40000
 
 	magic   = "SRXP"
@@ -69,39 +69,7 @@ func codecConfig() audio.CodecConfig {
 	}
 }
 
-// Encode packs 48 kHz mono PCM into the clip layout.
-func Encode(samples []int16) ([]byte, error) {
-	if len(samples) == 0 || len(samples) > maxSamples {
-		return nil, fmt.Errorf("clip must hold 1..%d samples, got %d", maxSamples, len(samples))
-	}
-	encoder, err := audio.NewOpusEncoder(codecConfig())
-	if err != nil {
-		return nil, err
-	}
-	frames := (len(samples) + FrameSamples - 1) / FrameSamples
-	out := make([]byte, headerSize, headerSize+frames*120)
-	copy(out, magic)
-	out[4] = version
-	binary.LittleEndian.PutUint32(out[8:], uint32(len(samples)))
-	binary.LittleEndian.PutUint16(out[12:], uint16(frames))
-	frame := make([]int16, FrameSamples)
-	for i := 0; i < frames; i++ {
-		clear(frame)
-		copy(frame, samples[i*FrameSamples:min((i+1)*FrameSamples, len(samples))])
-		packet, err := encoder.Encode(frame)
-		if err != nil {
-			return nil, err
-		}
-		if len(packet) == 0 || len(packet) > 0xffff {
-			return nil, errors.New("opus packet size out of range")
-		}
-		out = binary.LittleEndian.AppendUint16(out, uint16(len(packet)))
-		out = append(out, packet...)
-	}
-	return out, nil
-}
-
-// Decode reads a clip written by Encode.
+// Decode reads one clip of the layout above.
 func Decode(data []byte) ([]int16, error) {
 	if len(data) < headerSize || string(data[:4]) != magic || data[4] != version {
 		return nil, errors.New("not a voice prompt clip")

@@ -12,25 +12,23 @@ const (
 
 	DefaultAnnounceVoice    = AnnounceVoiceFemale
 	DefaultAnnounceLanguage = AnnounceLanguageRussian
-	DefaultAnnounceVolume   = float32(0.5)
 )
 
-// Announcements are the spoken join, leave, away and return settings of one client.
+// Announcements are the spoken join, leave, away and return settings of one
+// client. The phrases play at the common Sonoryx sound volume.
 type Announcements struct {
 	Join     bool
 	Leave    bool
 	Away     bool
 	Returned bool
-	Volume   float32
 	Voice    string
 	Language string
 }
 
-// DefaultAnnouncements speaks joins and leaves in a female Russian voice;
-// away and return keep their tone cues until the user turns them on.
+// DefaultAnnouncements speaks every event in a female Russian voice.
 func DefaultAnnouncements() Announcements {
 	return Announcements{
-		Join: true, Leave: true, Away: false, Returned: false, Volume: DefaultAnnounceVolume,
+		Join: true, Leave: true, Away: true, Returned: true,
 		Voice: DefaultAnnounceVoice, Language: DefaultAnnounceLanguage,
 	}
 }

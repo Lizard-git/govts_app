@@ -19,11 +19,8 @@ interface AudioConfig {
   announceLeave: boolean;
   announceAway: boolean;
   announceReturned: boolean;
-  announceVolume: number;
   announceVoice: string;
   announceLanguage: string;
-  cueJoin: boolean;
-  cueLeave: boolean;
 }
 
 type Section = "microphone" | "playback" | "interface" | "behavior";
@@ -81,11 +78,7 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
 
   const toggle = (name: "noise" | "vad" | "muteOnAway" | "deafenOnAway" | "announceJoin" | "announceLeave" | "announceAway" | "announceReturned", label: string) =>
     <Toggle checked={!!settings?.[name]} disabled={pending} onChange={(enabled) => void apply({ name, enabled })}>{label}</Toggle>;
-  // A join or leave cue stays silent while the same event is announced.
-  const cueToggle = (name: "cueJoin" | "cueLeave", announced: boolean, label: string) =>
-    <Toggle checked={!announced && !!settings?.[name]} disabled={pending || announced}
-      onChange={(enabled) => void apply({ name, enabled })}>{label}</Toggle>;
-  const slider = (name: "gain" | "noiseSensitivity" | "vadSensitivity" | "soundVolume" | "announceVolume", label: string, max = 1, disabled = false) =>
+  const slider = (name: "gain" | "noiseSensitivity" | "vadSensitivity" | "soundVolume", label: string, max = 1, disabled = false) =>
     <label>{label}<AudioRange value={settings?.[name] ?? 0} max={max} disabled={pending || disabled}
       apply={(number) => void apply({ name, number })} /></label>;
   const deviceOptions = (kind: MediaDeviceKind) => devices.filter((device) => device.kind === kind && device.deviceId !== "default" && device.deviceId)
@@ -123,12 +116,11 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
           {settings && slider("soundVolume", "Громкость звуков Sonoryx")}
           {settings && <>
             <strong className="settings-subheading">Озвучка входа и выхода</strong>
-            <p className="empty">Голос сообщает, когда другой участник заходит в ваш канал, выходит из него, отходит или возвращается. Три фразы подряд звучат в полную громкость, четвёртая — тише, дальше озвучка молчит, пока не наступит пауза в 5 секунд.</p>
+            <p className="empty">Голос сообщает, когда другой участник заходит в ваш канал, выходит из него, отходит или возвращается. Фразы звучат с громкостью звуков Sonoryx. Три фразы подряд звучат в полную громкость, четвёртая — тише, дальше озвучка молчит, пока не наступит пауза в 5 секунд. Выключенное событие проходит без звука.</p>
             {toggle("announceJoin", "Озвучивать вход — «Пользователь в канале»")}
             {toggle("announceLeave", "Озвучивать выход — «Пользователь вышел»")}
             {toggle("announceAway", "Озвучивать «Отошёл» — «Пользователь отошёл»")}
             {toggle("announceReturned", "Озвучивать «Вернулся» — «Пользователь вернулся»")}
-            {slider("announceVolume", "Громкость озвучки", 1, !settings.announceJoin && !settings.announceLeave && !settings.announceAway && !settings.announceReturned)}
             <label>Голос<select value={settings.announceVoice} disabled={pending}
               onChange={(event) => void apply({ name: "announceVoice", choice: event.target.value })}>
               <option value="female">Женский</option><option value="male">Мужской</option>
@@ -141,8 +133,6 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
               setError("");
               void post<void>("/api/audio/announcement-preview", {}).catch((reason) => setError(messageFor(reason)));
             }}>Прослушать</button>
-            {cueToggle("cueJoin", settings.announceJoin, settings.announceJoin ? "Сигнал входа — заменён озвучкой" : "Сигнал входа")}
-            {cueToggle("cueLeave", settings.announceLeave, settings.announceLeave ? "Сигнал выхода — заменён озвучкой" : "Сигнал выхода")}
           </>}
         </>}
         {section === "interface" && <>

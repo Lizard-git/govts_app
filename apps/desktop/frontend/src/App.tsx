@@ -65,7 +65,7 @@ const emptyView: ClientViewDTO = {
     muteOnAway: true,
     deafenOnAway: false,
     soundCues: null,
-    announcements: {join: true, leave: true, away: false, returned: false, volume: 0.5, voice: "female", language: ""},
+    announcements: {join: true, leave: true, away: true, returned: true, voice: "female", language: ""},
 };
 
 function App() {

@@ -27,18 +27,15 @@ type AudioSettings struct {
 	SoundPack        string  `json:"soundPack"`
 	MuteOnAway       bool    `json:"muteOnAway"`
 	DeafenOnAway     bool    `json:"deafenOnAway"`
-	// Spoken join, leave, away and return phrases. While a phrase is on, it
-	// replaces the cue of another participant's event; CueJoin and CueLeave
-	// hold the join and leave cue switches.
-	AnnounceJoin     bool    `json:"announceJoin"`
-	AnnounceLeave    bool    `json:"announceLeave"`
-	AnnounceAway     bool    `json:"announceAway"`
-	AnnounceReturned bool    `json:"announceReturned"`
-	AnnounceVolume   float32 `json:"announceVolume"`
-	AnnounceVoice    string  `json:"announceVoice"`
-	AnnounceLanguage string  `json:"announceLanguage"`
-	CueJoin          bool    `json:"cueJoin"`
-	CueLeave         bool    `json:"cueLeave"`
+	// Spoken join, leave, away and return phrases of other participants, at
+	// SoundVolume. These events have no tone: with its phrase off, an event
+	// is silent.
+	AnnounceJoin     bool   `json:"announceJoin"`
+	AnnounceLeave    bool   `json:"announceLeave"`
+	AnnounceAway     bool   `json:"announceAway"`
+	AnnounceReturned bool   `json:"announceReturned"`
+	AnnounceVoice    string `json:"announceVoice"`
+	AnnounceLanguage string `json:"announceLanguage"`
 }
 
 type AudioChange struct {
@@ -66,10 +63,8 @@ func audioSnapshot(core *clientcore.App) AudioSettings {
 		Gain: view.MicrophoneGain, Noise: view.RNNoiseEnabled, NoiseSensitivity: view.RNNoiseSensitivity,
 		VAD: view.VADEnabled, VADMode: view.VADMode, VADSensitivity: view.VADSensitivity, SoundVolume: view.SoundVolume,
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
-		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned, AnnounceVolume: announce.Volume,
+		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned,
 		AnnounceVoice: announce.Voice, AnnounceLanguage: announce.Language,
-		CueJoin:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserJoin),
-		CueLeave: soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
 	}
 }
 
@@ -83,11 +78,9 @@ func (settings AudioSettings) apply(core *clientcore.App) error {
 		core.SetVADMode(settings.VADMode), core.SetVADSensitivity(settings.VADSensitivity),
 		core.SetSoundVolume(settings.SoundVolume), core.SetSoundPack(settings.SoundPack),
 		core.SetAnnouncements(soundprefs.Announcements{
-			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned, Volume: settings.AnnounceVolume,
+			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned,
 			Voice: settings.AnnounceVoice, Language: settings.AnnounceLanguage,
 		}),
-		core.SetSoundCue(soundprefs.CueUserJoin, settings.CueJoin),
-		core.SetSoundCue(soundprefs.CueUserLeave, settings.CueLeave),
 	)
 }
 
@@ -222,8 +215,6 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return core.SetVADSensitivity(*change.Number)
 		case "soundVolume":
 			return core.SetSoundVolume(*change.Number)
-		case "announceVolume":
-			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Volume = *change.Number })
 		}
 	case change.Enabled != nil && change.Number == nil && change.Choice == "":
 		switch change.Name {
@@ -243,10 +234,6 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Away = *change.Enabled })
 		case "announceReturned":
 			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Returned = *change.Enabled })
-		case "cueJoin":
-			return core.SetSoundCue(soundprefs.CueUserJoin, *change.Enabled)
-		case "cueLeave":
-			return core.SetSoundCue(soundprefs.CueUserLeave, *change.Enabled)
 		default:
 			return ErrInvalidAudioSetting
 		}

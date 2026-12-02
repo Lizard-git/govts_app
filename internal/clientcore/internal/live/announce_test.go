@@ -29,6 +29,12 @@ func queueAnnouncements(s *State, kind NotificationSoundKind, n int) {
 	}
 }
 
+// cueVolume is the common Sonoryx sound volume the phrases play at.
+func cueVolume(s *State) float32 {
+	_, volume := s.Audio.SoundSnapshot()
+	return volume
+}
+
 func TestAnnouncementStreakDucksFourthAndSilencesRest(t *testing.T) {
 	s := liveTestState()
 	queueAnnouncements(s, NotificationJoined, 6)
@@ -36,7 +42,7 @@ func TestAnnouncementStreakDucksFourthAndSilencesRest(t *testing.T) {
 	if len(notices) != 4 {
 		t.Fatalf("announcements = %d, want 4", len(notices))
 	}
-	full := soundprefs.DefaultAnnounceVolume
+	full := cueVolume(s)
 	want := []float32{full, full, full, full * announceDuckGain}
 	for i, notice := range notices {
 		if len(notice.Speech) == 0 || notice.Kind != NotificationJoined {
@@ -55,6 +61,17 @@ func TestAnnouncementStreakDucksFourthAndSilencesRest(t *testing.T) {
 	}
 }
 
+func TestAnnouncementFollowsCommonSoundVolume(t *testing.T) {
+	s := liveTestState()
+	if err := s.Audio.SetSoundVolume(0.3); err != nil {
+		t.Fatal(err)
+	}
+	queueAnnouncements(s, NotificationJoined, 1)
+	if notices := drainNotices(s); len(notices) != 1 || notices[0].Volume != 0.3 {
+		t.Fatalf("phrase at sound volume 0.3: %+v", notices)
+	}
+}
+
 func TestAnnouncementStreakResetsAfterCooldownAndChannelChange(t *testing.T) {
 	s := liveTestState()
 	queueAnnouncements(s, NotificationLeft, 5)
@@ -65,7 +82,7 @@ func TestAnnouncementStreakResetsAfterCooldownAndChannelChange(t *testing.T) {
 	s.mu.Unlock()
 	queueAnnouncements(s, NotificationLeft, 1)
 	notices := drainNotices(s)
-	if len(notices) != 1 || notices[0].Volume != soundprefs.DefaultAnnounceVolume {
+	if len(notices) != 1 || notices[0].Volume != cueVolume(s) {
 		t.Fatalf("after cooldown: %d notices, want one at full volume", len(notices))
 	}
 
@@ -74,7 +91,7 @@ func TestAnnouncementStreakResetsAfterCooldownAndChannelChange(t *testing.T) {
 	s.SetChannelID(2)
 	queueAnnouncements(s, NotificationJoined, 1)
 	notices = drainNotices(s)
-	if len(notices) != 1 || notices[0].Volume != soundprefs.DefaultAnnounceVolume {
+	if len(notices) != 1 || notices[0].Volume != cueVolume(s) {
 		t.Fatalf("after channel change: %d notices, want one at full volume", len(notices))
 	}
 	s.mu.RLock()
@@ -85,7 +102,7 @@ func TestAnnouncementStreakResetsAfterCooldownAndChannelChange(t *testing.T) {
 	}
 }
 
-func TestJoinAnnouncementReplacesCueAndRespectsSwitches(t *testing.T) {
+func TestJoinAndLeaveAreSpokenNeverToned(t *testing.T) {
 	s := liveTestState()
 	gen := s.Generation()
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 11, SessionID: 2, ChannelID: 2}) {
@@ -103,22 +120,8 @@ func TestJoinAnnouncementReplacesCueAndRespectsSwitches(t *testing.T) {
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 12, SessionID: 2, ChannelID: 1}) {
 		t.Fatal("move in was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) != 0 || notices[0].Kind != NotificationJoined {
-		t.Fatalf("join with announcement off should play the tone: %+v", notices)
-	}
-
-	if err := s.Audio.SetSoundCue(soundprefs.CueUserJoin, false); err != nil {
-		t.Fatal(err)
-	}
-	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 13, SessionID: 2, ChannelID: 2}) {
-		t.Fatal("second move out was not applied")
-	}
-	drainNotices(s)
-	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 14, SessionID: 2, ChannelID: 1}) {
-		t.Fatal("second move in was not applied")
-	}
 	if notices := drainNotices(s); len(notices) != 0 {
-		t.Fatalf("join with announcement and cue off should be silent: %+v", notices)
+		t.Fatalf("join with announcement off should be silent: %+v", notices)
 	}
 }
 
@@ -151,8 +154,8 @@ func TestAwayAndReturnAnnouncedOnlyForOthers(t *testing.T) {
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantPresence, Revision: 13, SessionID: 2, Away: true}) {
 		t.Fatal("second away was not applied")
 	}
-	if notices := drainNotices(s); len(notices) != 1 || len(notices[0].Speech) != 0 {
-		t.Fatalf("peer away with announcement off should play the tone: %+v", notices)
+	if notices := drainNotices(s); len(notices) != 0 {
+		t.Fatalf("peer away with announcement off should be silent: %+v", notices)
 	}
 }
 
@@ -164,9 +167,7 @@ func TestAnnouncementSkippedWhileDeafenedOrSilent(t *testing.T) {
 		t.Fatalf("deafened: %d notices", len(notices))
 	}
 	s.Audio.SetDeafened(false)
-	settings := s.Audio.Announcements()
-	settings.Volume = 0
-	if err := s.Audio.SetAnnouncements(settings); err != nil {
+	if err := s.Audio.SetSoundVolume(0); err != nil {
 		t.Fatal(err)
 	}
 	queueAnnouncements(s, NotificationJoined, 1)
@@ -180,12 +181,10 @@ func TestSetAnnouncementsValidatesAndDefaults(t *testing.T) {
 	if got := a.Announcements(); got != soundprefs.DefaultAnnouncements() {
 		t.Fatalf("defaults = %+v", got)
 	}
-	valid := soundprefs.Announcements{Join: true, Volume: 0.3, Voice: "male", Language: "ky"}
+	valid := soundprefs.Announcements{Join: true, Voice: "male", Language: "ky"}
 	for _, bad := range []soundprefs.Announcements{
-		{Volume: 1.5, Voice: "male", Language: "ru"},
-		{Volume: -0.1, Voice: "male", Language: "ru"},
-		{Volume: 0.5, Voice: "robot", Language: "ru"},
-		{Volume: 0.5, Voice: "male", Language: "de"},
+		{Voice: "robot", Language: "ru"},
+		{Voice: "male", Language: "de"},
 	} {
 		if err := a.SetAnnouncements(bad); err == nil {
 			t.Fatalf("accepted %+v", bad)

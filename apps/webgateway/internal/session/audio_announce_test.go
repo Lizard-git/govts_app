@@ -19,20 +19,18 @@ func TestAnnouncementSettingsDefaultsAndPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "web.settings.json")
 	first := announceTestSession(t, path)
 	got := first.AudioSettings()
-	if !got.AnnounceJoin || !got.AnnounceLeave || !got.AnnounceAway || !got.AnnounceReturned || got.AnnounceVolume != 0.5 {
+	if !got.AnnounceJoin || !got.AnnounceLeave || !got.AnnounceAway || !got.AnnounceReturned {
 		t.Fatalf("defaults = %+v", got)
 	}
-	if !got.CueJoin || !got.CueLeave || got.AnnounceVoice != "female" || got.AnnounceLanguage != "ru" {
+	if got.AnnounceVoice != "female" || got.AnnounceLanguage != "ru" {
 		t.Fatalf("defaults = %+v", got)
 	}
-	off, volume := false, float32(0.3)
+	off := false
 	changes := []AudioChange{
 		{Name: "announceAway", Enabled: &off},
 		{Name: "announceReturned", Enabled: &off},
-		{Name: "announceVolume", Number: &volume},
 		{Name: "announceVoice", Choice: "male"},
 		{Name: "announceLanguage", Choice: "ky"},
-		{Name: "cueLeave", Enabled: &off},
 	}
 	for _, change := range changes {
 		if err := first.UpdateAudio(change); err != nil {
@@ -43,17 +41,17 @@ func TestAnnouncementSettingsDefaultsAndPersist(t *testing.T) {
 	second := announceTestSession(t, path)
 	second.loadAudioProfile()
 	got = second.AudioSettings()
-	if got.AnnounceAway || got.AnnounceReturned || !got.AnnounceJoin || got.AnnounceVolume != 0.3 ||
-		got.AnnounceVoice != "male" || got.AnnounceLanguage != "ky" || got.CueLeave || !got.CueJoin {
+	if got.AnnounceAway || got.AnnounceReturned || !got.AnnounceJoin ||
+		got.AnnounceVoice != "male" || got.AnnounceLanguage != "ky" {
 		t.Fatalf("restored = %+v", got)
 	}
 }
 
 func TestAnnouncementSettingsRejectInvalidValues(t *testing.T) {
 	s := announceTestSession(t, filepath.Join(t.TempDir(), "web.settings.json"))
-	loud := float32(2)
 	for _, change := range []AudioChange{
-		{Name: "announceVolume", Number: &loud},
+		{Name: "announceVolume", Number: new(float32)},
+		{Name: "cueJoin", Enabled: new(bool)},
 		{Name: "announceVoice", Choice: "robot"},
 		{Name: "announceLanguage", Choice: "de"},
 	} {

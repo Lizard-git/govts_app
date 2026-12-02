@@ -16,10 +16,10 @@ func (d *Controller) PreviewSoundPack() error {
 		100*time.Millisecond)
 }
 
-// PreviewAnnouncements speaks every phrase in the selected
-// voice and language, at the announcement volume.
+// PreviewAnnouncements speaks every phrase in the selected voice and
+// language, at the common sound volume.
 func (d *Controller) PreviewAnnouncements() error {
-	volume := d.pipeline.AnnouncementPreviewVolume()
+	_, volume := d.pipeline.SoundPreviewSettings()
 	return d.playPreview(volume, d.pipeline.PlayAnnouncementPreviewInSession,
 		d.pipeline.RenderAnnouncementPreview, 800*time.Millisecond)
 }

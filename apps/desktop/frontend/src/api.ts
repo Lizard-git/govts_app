@@ -29,7 +29,7 @@ import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/un
 export type ServerIdentityChange = {endpoint: string; previousFingerprint: string; newFingerprint: string};
 export type MediaServerIdentity = {fingerprint: string; trusted: boolean; known: boolean; server: string; sessionId: string; context: string; previousFingerprint: string};
 export type MemberJoinedDTO = {sessionId: string; name: string; channelId: string};
-export type AnnouncementsDTO ={join: boolean; leave: boolean; away: boolean; returned: boolean; volume: number; voice: string; language: string};
+export type AnnouncementsDTO = {join: boolean; leave: boolean; away: boolean; returned: boolean; voice: string; language: string};
 export type ClientViewDTO = import("../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails").ClientViewDTO & {
     serverIdentityChange?: ServerIdentityChange | null;
 };

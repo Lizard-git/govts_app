@@ -9,19 +9,19 @@ import (
 
 // AnnouncementsDTO are the spoken join, leave, away and return settings.
 // Language is the saved choice: ru, en, ky, or empty to follow the
-// interface language.
+// interface language. The phrases play at the common sound volume.
 type AnnouncementsDTO struct {
-	Join     bool    `json:"join"`
-	Leave    bool    `json:"leave"`
-	Away     bool    `json:"away"`
-	Returned bool    `json:"returned"`
-	Volume   float32 `json:"volume"`
-	Voice    string  `json:"voice"`
-	Language string  `json:"language"`
+	Join     bool   `json:"join"`
+	Leave    bool   `json:"leave"`
+	Away     bool   `json:"away"`
+	Returned bool   `json:"returned"`
+	Voice    string `json:"voice"`
+	Language string `json:"language"`
 }
 
-// SetAnnouncements replaces the spoken phrase settings. While a phrase is
-// on, the tone cue of another participant's event stays silent.
+// SetAnnouncements replaces the spoken phrase settings. Another
+// participant's event has no tone: it is spoken or, with its phrase off,
+// silent.
 func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 	language := strings.TrimSpace(value.Language)
 	if language != "" {
@@ -33,7 +33,7 @@ func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 	locale := s.locale
 	s.settingsMu.RUnlock()
 	err := s.client.SetAnnouncements(soundprefs.Announcements{
-		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Volume: value.Volume,
+		Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned,
 		Voice: value.Voice, Language: spokenLanguage(language, locale),
 	})
 	if err != nil {
@@ -46,8 +46,8 @@ func (s *Service) SetAnnouncements(value AnnouncementsDTO) error {
 }
 
 // PresencePopup shows a participant's arrival in the message popup while the
-// main window is inactive. It plays no sound: the spoken phrase or the join
-// cue already did.
+// main window is inactive. It plays no sound: the core already spoke the
+// phrase.
 func (s *Service) PresencePopup(title, body string) {
 	s.showGroupedPopup(PopupGroupPresence, title, body)
 }
@@ -68,7 +68,7 @@ func (s *Service) restoreAnnouncements(saved *clientsettings.Announcements) erro
 	value := soundprefs.DefaultAnnouncements()
 	language := ""
 	if saved != nil {
-		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away != nil && *saved.Away, Returned: saved.Returned != nil && *saved.Returned, Volume: saved.Volume, Voice: saved.Voice}
+		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away, Returned: saved.Returned, Voice: saved.Voice}
 		language = saved.Language
 	}
 	s.settingsMu.Lock()
@@ -96,12 +96,11 @@ func (s *Service) announcementsDTO(value soundprefs.Announcements) Announcements
 	s.settingsMu.RLock()
 	language := s.announceLanguage
 	s.settingsMu.RUnlock()
-	return AnnouncementsDTO{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Volume: value.Volume, Voice: value.Voice, Language: language}
+	return AnnouncementsDTO{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
 }
 
 func (s *Service) savedAnnouncements(value soundprefs.Announcements, language string) *clientsettings.Announcements {
-	away, returned := value.Away, value.Returned
-	return &clientsettings.Announcements{Join: value.Join, Leave: value.Leave, Away: &away, Returned: &returned, Volume: value.Volume, Voice: value.Voice, Language: language}
+	return &clientsettings.Announcements{Join: value.Join, Leave: value.Leave, Away: value.Away, Returned: value.Returned, Voice: value.Voice, Language: language}
 }
 
 // PreviewAnnouncements speaks every phrase in the selected voice and language.

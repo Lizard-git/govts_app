@@ -15,7 +15,6 @@ type previewPipeline interface {
 	SoundPreviewSettings() (string, float32)
 	PlaySoundPreviewInSession(context.Context, string) bool
 	RenderSoundPreview(string, float32) [][]int16
-	AnnouncementPreviewVolume() float32
 	PlayAnnouncementPreviewInSession(context.Context) bool
 	RenderAnnouncementPreview() [][]int16
 	LogAudioDeviceChange()

@@ -2,48 +2,40 @@ package clipfile
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
-func TestEncodeDecodeRoundTrip(t *testing.T) {
-	samples := make([]int16, FrameSamples*5+123)
-	for i := range samples {
-		samples[i] = int16(8000 * math.Sin(2*math.Pi*440*float64(i)/SampleRate))
-	}
-	data, err := Encode(samples)
+// embeddedClip reads one of the clips internal/voiceprompts embeds.
+func embeddedClip(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "clips", Name("ru", "female", Joined)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := Decode(data)
+	return data
+}
+
+func TestDecodeEmbeddedClip(t *testing.T) {
+	decoded, err := Decode(embeddedClip(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded) != len(samples) {
-		t.Fatalf("decoded %d samples, want %d", len(decoded), len(samples))
+	if len(decoded) == 0 || len(decoded) > maxSamples {
+		t.Fatalf("decoded %d samples", len(decoded))
 	}
 	energy := 0.0
 	for _, v := range decoded {
 		energy += float64(v) * float64(v)
 	}
-	if rms := math.Sqrt(energy / float64(len(decoded))); rms < 3000 {
-		t.Fatalf("decoded tone rms %.0f lost its level", rms)
-	}
-}
-
-func TestEncodeRejectsEmptyAndLongClips(t *testing.T) {
-	if _, err := Encode(nil); err == nil {
-		t.Fatal("empty clip encoded")
-	}
-	if _, err := Encode(make([]int16, maxSamples+1)); err == nil {
-		t.Fatal("over-long clip encoded")
+	if rms := math.Sqrt(energy / float64(len(decoded))); rms < 300 {
+		t.Fatalf("decoded speech rms %.0f lost its level", rms)
 	}
 }
 
 func TestDecodeRejectsDamagedClips(t *testing.T) {
-	data, err := Encode(make([]int16, FrameSamples*2))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := embeddedClip(t)
 	cases := map[string][]byte{
 		"magic":     append([]byte("XXXX"), data[4:]...),
 		"truncated": data[:len(data)-1],

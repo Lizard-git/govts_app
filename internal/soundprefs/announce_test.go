@@ -2,12 +2,12 @@ package soundprefs
 
 import "testing"
 
-func TestDefaultAnnouncementsSpeakEverythingAtHalfVolume(t *testing.T) {
+func TestDefaultAnnouncementsSpeakEverything(t *testing.T) {
 	got := DefaultAnnouncements()
 	if !got.Join || !got.Leave || !got.Away || !got.Returned {
 		t.Fatalf("defaults must switch every phrase on: %+v", got)
 	}
-	if got.Volume != 0.5 || got.Voice != AnnounceVoiceFemale || got.Language != AnnounceLanguageRussian {
+	if got.Voice != AnnounceVoiceFemale || got.Language != AnnounceLanguageRussian {
 		t.Fatalf("defaults = %+v", got)
 	}
 }
@@ -31,16 +31,15 @@ func TestNormalizeAnnounceVoiceAndLanguage(t *testing.T) {
 	}
 }
 
-func TestJoinAndLeaveCuesCanBeSwitchedOff(t *testing.T) {
-	for _, id := range []string{CueUserJoin, CueUserLeave} {
-		if !KnownCue(id) {
-			t.Fatalf("%s is not a known cue", id)
-		}
-		if SoundCueEnabled(map[string]bool{id: false}, id) {
-			t.Fatalf("%s stays on when switched off", id)
+// Joins and leaves of other participants have no tone, so a switch saved by an
+// earlier build is dropped.
+func TestJoinAndLeaveHaveNoCueSwitch(t *testing.T) {
+	for _, id := range []string{"user-join", "user-leave"} {
+		if KnownCue(id) {
+			t.Fatalf("%s is still a cue", id)
 		}
 	}
-	if got := NormalizeSoundCues(map[string]bool{CueUserJoin: false, CueUserLeave: true}); len(got) != 1 || got[CueUserJoin] {
+	if got := NormalizeSoundCues(map[string]bool{"user-join": false, "user-leave": false}); len(got) != 0 {
 		t.Fatalf("normalized cues = %v", got)
 	}
 }

@@ -284,37 +284,31 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
     </section>;
 }
 
-function SettingToggle({title, description, checked, disabled, onChange}: {
+function SettingToggle({title, description, checked, onChange}: {
     title: string;
     description: string;
     checked: boolean;
-    disabled?: boolean;
     onChange: (value: boolean) => Promise<void>
 }) {
     return <div className="setting-toggle">
         <div><strong>{title}</strong><p>{description}</p></div>
-        <label className="switch"><input type="checkbox" checked={checked} disabled={disabled}
+        <label className="switch"><input type="checkbox" checked={checked}
                                          onChange={(event) => void onChange(event.target.checked)}/><span/></label>
     </div>;
 }
 
-const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: false, returned: false, volume: 0.5, voice: "female", language: ""};
+const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: true, returned: true, voice: "female", language: ""};
 
-// AnnouncementSettings: spoken join and leave phrases and the join and leave
-// cues they replace. A cue whose event is announced shows as off and locked.
+// AnnouncementSettings: spoken join, leave, away and return phrases of other
+// participants. They play at the common sound volume; an event whose phrase is
+// off stays silent.
 function AnnouncementSettings({view, invoke}: {
     view: ClientViewDTO;
     invoke: (operation: () => Promise<unknown>) => Promise<void>;
 }) {
     const {m} = useLocale();
     const current = view.announcements ?? defaultAnnouncements;
-    const [volume, setVolume] = useState(current.volume);
-    useEffect(() => setVolume(current.volume), [current.volume]);
-    const apply = (patch: Partial<AnnouncementsDTO>) => invoke(() => desktopAPI.setAnnouncements({...current, volume, ...patch}));
-    const cue = (id: "user-join" | "user-leave", title: string, announced: boolean) => <SettingToggle
-        title={title} description={announced ? m.settings.announce.cueReplaced : m.settings.announce.cueHint}
-        checked={!announced && view.soundCues?.[id] !== false} disabled={announced}
-        onChange={(value) => invoke(() => desktopAPI.setSoundCue(id, value))}/>;
+    const apply = (patch: Partial<AnnouncementsDTO>) => invoke(() => desktopAPI.setAnnouncements({...current, ...patch}));
     return <section className="settings-card"><h3>{m.settings.announce.title}</h3>
         <p className="device-hint">{m.settings.announce.hint}</p>
         <SettingToggle title={m.settings.announce.join} description={m.settings.announce.joinHint}
@@ -325,10 +319,6 @@ function AnnouncementSettings({view, invoke}: {
                        checked={current.away} onChange={(away) => apply({away})}/>
         <SettingToggle title={m.settings.announce.returned} description={m.settings.announce.returnedHint}
                        checked={current.returned} onChange={(returned) => apply({returned})}/>
-        <SensitivitySlider id="announce-volume" max={1} label={m.settings.announce.volume}
-                           description={m.settings.announce.volumeHint} value={volume}
-                           disabled={!current.join && !current.leave && !current.away && !current.returned}
-                           onChange={setVolume} onCommit={(next) => apply({volume: next})}/>
         <Select id="announce-voice" label={m.settings.announce.voice} value={current.voice}
                 options={[{value: "female", label: m.settings.announce.female}, {value: "male", label: m.settings.announce.male}]}
                 onChange={(voice) => void apply({voice})}/>
@@ -341,9 +331,5 @@ function AnnouncementSettings({view, invoke}: {
                 ]}
                 onChange={(language) => void apply({language})}/>
         <PreviewButton start={() => desktopAPI.previewAnnouncements()} label={m.settings.announce.preview} stopLabel={m.settings.previewPackStop}/>
-        <div className="sound-cues">
-            {cue("user-join", m.settings.announce.joinCue, current.join)}
-            {cue("user-leave", m.settings.announce.leaveCue, current.leave)}
-        </div>
     </section>;
 }

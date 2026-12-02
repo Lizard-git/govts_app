@@ -94,17 +94,11 @@ func (p soundPack) gap(base int) int {
 
 func (p soundPack) notes(kind NotificationSoundKind) []cueNote {
 	switch kind {
-	case NotificationJoined:
-		// Major triad, even notes, no gaps. 120 ms on the default pack.
-		return []cueNote{{1, p.ms(40), 1, 0}, {1.26, p.ms(40), 1, 0}, {1.5, p.ms(40), 1, 0}}
-	case NotificationLeft:
-		// Slow fall of a fifth. The second note is held.
-		return []cueNote{{1.5, p.ms(70), 0.95, p.gap(36)}, {1, p.ms(150), 0.85, 0}}
 	case NotificationChannelChanged:
 		// Two staccato notes a fourth apart, with a gap. Not a triad.
 		return []cueNote{{1, p.ms(28), 0.9, p.gap(36)}, {1.335, p.ms(28), 0.9, 0}}
 	case NotificationMessageSent:
-		// A tight high double-tick, much shorter than join or leave.
+		// A tight high double-tick, much shorter than the other cues.
 		return []cueNote{{1.78, p.ms(18), 0.85, p.gap(14)}, {2, p.ms(18), 0.8, 0}}
 	case NotificationMessageReceived:
 		// Two knocks on one pitch, with a pause between them.
@@ -131,7 +125,7 @@ func (p soundPack) notes(kind NotificationSoundKind) []cueNote {
 		// Descending minor shape. The last note is the longest.
 		return []cueNote{{1.5, p.ms(48), 0.9, p.gap(24)}, {1.19, p.ms(48), 0.85, p.gap(24)}, {0.89, p.ms(110), 0.75, 0}}
 	case NotificationReturned:
-		// Starts low, jumps, and lands high. The gaps separate it from join.
+		// Starts low, jumps, and lands high.
 		return []cueNote{{0.75, p.ms(36), 0.8, p.gap(16)}, {1.26, p.ms(36), 0.9, p.gap(16)}, {1.68, p.ms(72), 1, 0}}
 	case NotificationWake:
 		// Alternating alarm pulses, louder than the other cues.
@@ -200,10 +194,6 @@ func CueID(kind NotificationSoundKind) (string, bool) {
 		return soundprefs.CueScreenStop, true
 	case NotificationChannelChanged:
 		return soundprefs.CueChannel, true
-	case NotificationJoined:
-		return soundprefs.CueUserJoin, true
-	case NotificationLeft:
-		return soundprefs.CueUserLeave, true
 	default:
 		return "", false
 	}
@@ -226,8 +216,6 @@ func NotificationCueDuration(pack string, kind NotificationSoundKind) time.Durat
 
 func PreviewSoundKinds() []NotificationSoundKind {
 	return []NotificationSoundKind{
-		NotificationJoined,
-		NotificationLeft,
 		NotificationChannelChanged,
 		NotificationMessageSent,
 		NotificationMessageReceived,

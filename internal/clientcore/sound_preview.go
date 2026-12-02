@@ -42,9 +42,6 @@ func (a *App) PlaySoundPreviewInSession(ctx context.Context, pack string) bool {
 	return true
 }
 
-// AnnouncementPreviewVolume is the volume of the spoken phrases.
-func (a *App) AnnouncementPreviewVolume() float32 { return a.state.Audio.Announcements().Volume }
-
 // RenderAnnouncementPreview returns every phrase, scaled, for a player
 // outside the session.
 func (a *App) RenderAnnouncementPreview() [][]int16 { return a.state.Audio.AnnouncementPreview() }

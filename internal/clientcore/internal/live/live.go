@@ -99,10 +99,12 @@ func (s *State) queueNotificationSoundLocked(sound NotificationSoundKind) {
 // Every cue logs one line on its way to the mixer, so a missing sound can be
 // told apart from a skipped, dropped or never-triggered one in client.log.
 func (s *State) enqueueCueLocked(sound NotificationSoundKind, preview bool) {
-	// A spoken join or leave phrase replaces its tone, whatever the cue
-	// switch says. A pack preview still plays the tone.
-	if !preview && announcementReplacesCue(s.Audio.Announcements(), sound) {
-		s.queueAnnouncementLocked(sound)
+	// Join and leave have no tone: they are spoken, or silent when the
+	// phrase is off.
+	if sound == NotificationJoined || sound == NotificationLeft {
+		if !preview {
+			s.queueAnnouncementLocked(sound)
+		}
 		return
 	}
 	if !preview && !s.Audio.CueEnabled(sound) {
@@ -245,12 +247,12 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 		s.queueRecoveredCueLocked(NotificationLeft)
 	}
 	if away {
-		audio.SoundLogf("sound cue recovered from snapshot: kind=%s", NotificationAway)
-		s.queuePeerNotificationLocked(NotificationAway)
+		audio.SoundLogf("announcement recovered from snapshot: kind=%s", NotificationAway)
+		s.queueAnnouncementLocked(NotificationAway)
 	}
 	if returned {
-		audio.SoundLogf("sound cue recovered from snapshot: kind=%s", NotificationReturned)
-		s.queuePeerNotificationLocked(NotificationReturned)
+		audio.SoundLogf("announcement recovered from snapshot: kind=%s", NotificationReturned)
+		s.queueAnnouncementLocked(NotificationReturned)
 	}
 }
 
@@ -628,8 +630,9 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 	}
 	s.applySavedVolumesLocked()
 	if notification == NotificationAway || notification == NotificationReturned {
-		// Only another participant stepping away or coming back sets them here.
-		s.queuePeerNotificationLocked(notification)
+		// Only another participant stepping away or coming back sets them here;
+		// they are spoken, never toned.
+		s.queueAnnouncementLocked(notification)
 	} else if notification != 0 {
 		s.queueNotificationSoundLocked(notification)
 	}

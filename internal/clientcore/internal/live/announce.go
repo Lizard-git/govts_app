@@ -13,12 +13,14 @@ import (
 // Spoken join, leave, away and return announcements.
 //
 // Each event of another participant entering or leaving the local channel,
-// stepping away or coming back in it, speaks one prerecorded phrase. Phrases
-// never overlap: the next one starts announceGap after the previous one ends. A run of announcements in one
-// channel is a streak; the first announceFullStreak phrases play at the set
+// stepping away or coming back in it, speaks one prerecorded phrase instead of
+// a tone; an event whose phrase is switched off stays silent. Phrases play at
+// the common Sonoryx sound volume and never overlap: the next one starts
+// announceGap after the previous one ends. A run of announcements in one
+// channel is a streak; the first announceFullStreak phrases play at full
 // volume, the next one at announceDuckGain, and the rest of the streak stays
 // silent. The streak ends announceCooldown after the last spoken phrase ended,
-// or when the local channel changes.
+// or when the local channel changes. The local away button keeps its tones.
 const (
 	announceGap        = 800 * time.Millisecond
 	announceCooldown   = 5 * time.Second
@@ -46,9 +48,6 @@ func (a *AudioControlState) Announcements() soundprefs.Announcements {
 }
 
 func (a *AudioControlState) SetAnnouncements(value soundprefs.Announcements) error {
-	if math.IsNaN(float64(value.Volume)) || value.Volume < 0 || value.Volume > 1 {
-		return errors.New("announcement volume must be between 0 and 1")
-	}
 	voice, ok := soundprefs.NormalizeAnnounceVoice(value.Voice)
 	if !ok {
 		return errors.New("unknown announcement voice")
@@ -68,7 +67,7 @@ func (a *AudioControlState) SetAnnouncements(value soundprefs.Announcements) err
 	return nil
 }
 
-// announcementPhrase maps a join, leave, away or return cue to its phrase.
+// announcementPhrase maps a join, leave, away or return event to its phrase.
 func announcementPhrase(kind NotificationSoundKind) (voiceprompts.Phrase, bool) {
 	switch kind {
 	case NotificationJoined:
@@ -100,24 +99,6 @@ func announcementOn(settings soundprefs.Announcements, kind NotificationSoundKin
 	}
 }
 
-// announcementReplacesCue reports whether a spoken phrase stands in for the
-// tone cue of kind. Join and leave tones stay silent while their phrase is
-// on. The away and return cues also belong to the local away button, so
-// only queuePeerNotificationLocked replaces them, for other participants.
-func announcementReplacesCue(settings soundprefs.Announcements, kind NotificationSoundKind) bool {
-	return (kind == NotificationJoined || kind == NotificationLeft) && announcementOn(settings, kind)
-}
-
-// queuePeerNotificationLocked plays the cue or phrase for an event of
-// another participant in the local channel. The caller holds s.mu.
-func (s *State) queuePeerNotificationLocked(kind NotificationSoundKind) {
-	if (kind == NotificationAway || kind == NotificationReturned) && announcementOn(s.Audio.Announcements(), kind) {
-		s.queueAnnouncementLocked(kind)
-		return
-	}
-	s.queueNotificationSoundLocked(kind)
-}
-
 // queueAnnouncementLocked schedules the phrase of another participant's event.
 // The caller holds s.mu.
 func (s *State) queueAnnouncementLocked(kind NotificationSoundKind) {
@@ -127,6 +108,7 @@ func (s *State) queueAnnouncementLocked(kind NotificationSoundKind) {
 	}
 	settings := s.Audio.Announcements()
 	if !announcementOn(settings, kind) {
+		audio.SoundLogf("announcement skipped: phrase=%s reason=disabled", phrase)
 		return
 	}
 	deafened, epoch := s.Audio.PlaybackSnapshot()
@@ -134,7 +116,8 @@ func (s *State) queueAnnouncementLocked(kind NotificationSoundKind) {
 		audio.SoundLogf("announcement skipped: phrase=%s reason=deafened", phrase)
 		return
 	}
-	if settings.Volume <= 0 {
+	_, volume := s.Audio.SoundSnapshot()
+	if volume <= 0 {
 		audio.SoundLogf("announcement skipped: phrase=%s reason=volume", phrase)
 		return
 	}
@@ -149,7 +132,6 @@ func (s *State) queueAnnouncementLocked(kind NotificationSoundKind) {
 		*streak = announceStreak{channel: uint64(s.channelID)}
 	}
 	streak.count++
-	volume := settings.Volume
 	switch {
 	case streak.count <= announceFullStreak:
 	case streak.count == announceDuckStreak:
@@ -194,12 +176,16 @@ func announcementFrames(sound NotificationSound) []audio.MediaPCMFrame {
 	return frames
 }
 
+// announcementKinds is the order the preview speaks the phrases in.
+var announcementKinds = []NotificationSoundKind{NotificationJoined, NotificationLeft, NotificationAway, NotificationReturned}
+
 // AnnouncementPreview returns every phrase of the selected voice and
-// language at the announcement volume.
+// language at the common sound volume.
 func (a *AudioControlState) AnnouncementPreview() [][]int16 {
 	settings := a.Announcements()
+	_, volume := a.SoundSnapshot()
 	var out [][]int16
-	for _, kind := range []NotificationSoundKind{NotificationJoined, NotificationLeft, NotificationAway, NotificationReturned} {
+	for _, kind := range announcementKinds {
 		phrase, _ := announcementPhrase(kind)
 		samples, err := voiceprompts.PCM(settings.Language, settings.Voice, phrase)
 		if err != nil {
@@ -207,7 +193,7 @@ func (a *AudioControlState) AnnouncementPreview() [][]int16 {
 		}
 		scaled := make([]int16, len(samples))
 		for i, v := range samples {
-			scaled[i] = int16(float32(v) * settings.Volume)
+			scaled[i] = int16(float32(v) * volume)
 		}
 		out = append(out, scaled)
 	}
@@ -226,13 +212,14 @@ func (s *State) PlayAnnouncementPreview(kind NotificationSoundKind) time.Duratio
 	defer s.mu.Unlock()
 	settings := s.Audio.Announcements()
 	deafened, epoch := s.Audio.PlaybackSnapshot()
-	if deafened || settings.Volume <= 0 {
+	_, volume := s.Audio.SoundSnapshot()
+	if deafened || volume <= 0 {
 		return 0
 	}
 	samples, err := voiceprompts.PCM(settings.Language, settings.Voice, phrase)
 	if err != nil {
 		return 0
 	}
-	s.sendNotificationLocked(NotificationSound{Kind: kind, PlaybackEpoch: epoch, Volume: settings.Volume, Speech: samples, NotBefore: time.Now()})
+	s.sendNotificationLocked(NotificationSound{Kind: kind, PlaybackEpoch: epoch, Volume: volume, Speech: samples, NotBefore: time.Now()})
 	return voiceprompts.Duration(samples)
 }

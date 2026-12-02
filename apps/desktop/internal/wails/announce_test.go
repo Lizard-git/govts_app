@@ -15,10 +15,10 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	if err := first.enableSettings(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := first.Snapshot().Announcements; !got.Join || !got.Leave || !got.Away || !got.Returned || got.Volume != 0.5 || got.Language != "" {
+	if got := first.Snapshot().Announcements; !got.Join || !got.Leave || !got.Away || !got.Returned || got.Language != "" {
 		t.Fatalf("defaults = %+v", got)
 	}
-	if err := first.SetAnnouncements(AnnouncementsDTO{Join: true, Leave: false, Away: true, Returned: false, Volume: 0.4, Voice: "male"}); err != nil {
+	if err := first.SetAnnouncements(AnnouncementsDTO{Join: true, Leave: false, Away: true, Returned: false, Voice: "male"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.SetLocale("en"); err != nil {
@@ -32,7 +32,7 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	if err := second.enableSettings(path); err != nil {
 		t.Fatal(err)
 	}
-	want := soundprefs.Announcements{Join: true, Away: true, Volume: 0.4, Voice: "male", Language: "en"}
+	want := soundprefs.Announcements{Join: true, Away: true, Voice: "male", Language: "en"}
 	if got := second.client.Announcements(); got != want {
 		t.Fatalf("restored = %+v, want %+v", got, want)
 	}
@@ -40,7 +40,7 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 		t.Fatalf("restored view = %+v", got)
 	}
 
-	if err := second.SetAnnouncements(AnnouncementsDTO{Join: true, Volume: 0.4, Voice: "male", Language: "ky"}); err != nil {
+	if err := second.SetAnnouncements(AnnouncementsDTO{Join: true, Voice: "male", Language: "ky"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := second.SetLocale("ru"); err != nil {
@@ -51,7 +51,7 @@ func TestAnnouncementsPersistAndFollowInterfaceLanguage(t *testing.T) {
 	}
 }
 
-func TestSavedAnnouncementsWithoutAwayFieldsKeepThemOn(t *testing.T) {
+func TestSavedAnnouncementsRepairUnknownValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"version":1,"vadMode":"hybrid","vadSensitivity":0.5,"announcements":{"join":false,"leave":true,"volume":2,"voice":"robot","language":"de"}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestSavedAnnouncementsWithoutAwayFieldsKeepThemOn(t *testing.T) {
 	if err := s.enableSettings(path); err != nil {
 		t.Fatal(err)
 	}
-	want := soundprefs.Announcements{Leave: true, Away: true, Returned: true, Volume: 0.5, Voice: "female", Language: "ru"}
+	want := soundprefs.Announcements{Leave: true, Voice: "female", Language: "ru"}
 	if got := s.client.Announcements(); got != want {
 		t.Fatalf("restored = %+v, want %+v", got, want)
 	}
@@ -68,11 +68,8 @@ func TestSavedAnnouncementsWithoutAwayFieldsKeepThemOn(t *testing.T) {
 
 func TestSetAnnouncementsRejectsUnknownLanguage(t *testing.T) {
 	s := NewService(clientapp.New(clientapp.Options{}))
-	if err := s.SetAnnouncements(AnnouncementsDTO{Volume: 0.5, Voice: "female", Language: "de"}); err == nil {
+	if err := s.SetAnnouncements(AnnouncementsDTO{Voice: "female", Language: "de"}); err == nil {
 		t.Fatal("unknown language accepted")
-	}
-	if err := s.SetAnnouncements(AnnouncementsDTO{Volume: 3, Voice: "female"}); err == nil {
-		t.Fatal("out-of-range volume accepted")
 	}
 }
 
