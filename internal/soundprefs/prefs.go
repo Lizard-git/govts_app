@@ -23,9 +23,14 @@ const (
 	CueScreenStart = "screen-start"
 	CueScreenStop  = "screen-stop"
 	CueChannel     = "channel"
+	// Someone else entering or leaving the local channel. The tone plays first,
+	// then the spoken phrase when it is on.
+	CueUserJoin  = "user-join"
+	CueUserLeave = "user-leave"
 )
 
-// ButtonCues is the stable order of sounds a button can play.
+// ButtonCues is the stable order of cues the user can switch off: the button
+// cues and the join and leave cues of other participants.
 var ButtonCues = []string{
 	CueMicOff,
 	CueMicOn,
@@ -37,6 +42,8 @@ var ButtonCues = []string{
 	CueScreenStart,
 	CueScreenStop,
 	CueChannel,
+	CueUserJoin,
+	CueUserLeave,
 }
 
 func KnownCue(id string) bool {

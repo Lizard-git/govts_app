@@ -90,14 +90,15 @@ func TestParticipantChannelNotificationSounds(t *testing.T) {
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 11, SessionID: 2, ChannelID: 2}) {
 		t.Fatal("move out was not applied")
 	}
-	if sound := <-s.NotificationSounds(); sound.Kind != NotificationLeft {
-		t.Fatalf("move out sound = %v", sound.Kind)
+	// The tone comes first; the spoken phrase follows it in the queue.
+	if sounds := drainNotices(s); len(sounds) == 0 || sounds[0].Kind != NotificationLeft || len(sounds[0].Speech) != 0 {
+		t.Fatalf("move out sounds = %+v", sounds)
 	}
 	if !s.ApplyEvent(gen, domain.StateEvent{Kind: domain.ParticipantMoved, Revision: 12, SessionID: 2, ChannelID: 1}) {
 		t.Fatal("move in was not applied")
 	}
-	if sound := <-s.NotificationSounds(); sound.Kind != NotificationJoined {
-		t.Fatalf("move in sound = %v", sound.Kind)
+	if sounds := drainNotices(s); len(sounds) == 0 || sounds[0].Kind != NotificationJoined || len(sounds[0].Speech) != 0 {
+		t.Fatalf("move in sounds = %+v", sounds)
 	}
 
 	self := liveTestState()

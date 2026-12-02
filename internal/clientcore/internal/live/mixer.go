@@ -208,6 +208,9 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 	var pendingSpeech []NotificationSound
 	var speech []audio.MediaPCMFrame
 	var speechDone time.Time
+	// effectsDone is when the last tone frame left the effect queue; a phrase
+	// starts phraseAfterCue after it, so the tone of its event comes first.
+	var effectsDone time.Time
 	enqueue := func(sound NotificationSound) {
 		if len(sound.Speech) > 0 {
 			if len(pendingSpeech) >= cap(state.notificationSounds) {
@@ -250,14 +253,19 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 	mixOnce := func() error {
 		drainNotifications()
 		mixer.Prune(state)
+		now := time.Now()
 		if len(effects) > 0 {
 			mixer.Push(effects[0])
 			effects = effects[1:]
+			if len(effects) == 0 {
+				effectsDone = now
+			}
 		}
 		// The state schedules phrases announceGap apart; a wake pre-roll can
-		// delay one, so the gap is also kept after the phrase really ended.
-		now := time.Now()
-		if len(speech) == 0 && len(pendingSpeech) > 0 && !now.Before(pendingSpeech[0].NotBefore) && !now.Before(speechDone.Add(announceGap)) {
+		// delay one, so the gap is also kept after the phrase really ended. A
+		// phrase also waits for the tones, wake pre-roll included, to finish.
+		toneFinished := len(effects) == 0 && !now.Before(effectsDone.Add(phraseAfterCue))
+		if len(speech) == 0 && len(pendingSpeech) > 0 && toneFinished && !now.Before(pendingSpeech[0].NotBefore) && !now.Before(speechDone.Add(announceGap)) {
 			next := pendingSpeech[0]
 			pendingSpeech = pendingSpeech[1:]
 			speech = announcementFrames(next)

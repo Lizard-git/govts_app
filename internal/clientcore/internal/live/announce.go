@@ -13,16 +13,20 @@ import (
 // Spoken join, leave, away and return announcements.
 //
 // Each event of another participant entering or leaving the local channel,
-// stepping away or coming back in it, speaks one prerecorded phrase instead of
-// a tone; an event whose phrase is switched off stays silent. Phrases play at
-// the common Sonoryx sound volume and never overlap: the next one starts
-// announceGap after the previous one ends. A run of announcements in one
-// channel is a streak; the first announceFullStreak phrases play at full
-// volume, the next one at announceDuckGain, and the rest of the streak stays
-// silent. The streak ends announceCooldown after the last spoken phrase ended,
-// or when the local channel changes. The local away button keeps its tones.
+// stepping away or coming back in it, plays its short tone (each with its own
+// switch) and then speaks one prerecorded phrase (each with its own switch).
+// The mixer starts a phrase only after the tones have finished and
+// phraseAfterCue has passed. Phrases play at the common Sonoryx sound volume
+// and never overlap: the next one starts announceGap after the previous one
+// ends. A run of announcements in one channel is a streak; the first
+// announceFullStreak phrases play at full volume, the next one at
+// announceDuckGain, and the rest of the streak stays silent. The streak ends
+// announceCooldown after the last spoken phrase ended, or when the local
+// channel changes. Tones are not part of the streak.
 const (
-	announceGap        = 800 * time.Millisecond
+	announceGap = 800 * time.Millisecond
+	// phraseAfterCue is the pause between the end of the tones and a phrase.
+	phraseAfterCue     = 150 * time.Millisecond
 	announceCooldown   = 5 * time.Second
 	announceFullStreak = 3
 	announceDuckStreak = 4
@@ -97,6 +101,21 @@ func announcementOn(settings soundprefs.Announcements, kind NotificationSoundKin
 	default:
 		return false
 	}
+}
+
+// isPeerEvent reports the kinds an event of another participant of the local
+// channel produces: join, leave, away and return.
+func isPeerEvent(kind NotificationSoundKind) bool {
+	_, ok := announcementPhrase(kind)
+	return ok
+}
+
+// queuePeerEventLocked plays the tone of another participant's event and then
+// its phrase; each follows its own switch. The local away button plays only
+// the tone, through queueNotificationSoundLocked. The caller holds s.mu.
+func (s *State) queuePeerEventLocked(kind NotificationSoundKind) {
+	s.queueNotificationSoundLocked(kind)
+	s.queueAnnouncementLocked(kind)
 }
 
 // queueAnnouncementLocked schedules the phrase of another participant's event.

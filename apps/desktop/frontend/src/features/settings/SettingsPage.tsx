@@ -299,9 +299,9 @@ function SettingToggle({title, description, checked, onChange}: {
 
 const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: true, returned: true, voice: "female", language: ""};
 
-// AnnouncementSettings: spoken join, leave, away and return phrases of other
-// participants. They play at the common sound volume; an event whose phrase is
-// off stays silent.
+// AnnouncementSettings: the join and leave tones of other participants and the
+// spoken join, leave, away and return phrases that follow them. Everything
+// plays at the common sound volume; each tone and phrase has its own switch.
 function AnnouncementSettings({view, invoke}: {
     view: ClientViewDTO;
     invoke: (operation: () => Promise<unknown>) => Promise<void>;
@@ -309,8 +309,14 @@ function AnnouncementSettings({view, invoke}: {
     const {m} = useLocale();
     const current = view.announcements ?? defaultAnnouncements;
     const apply = (patch: Partial<AnnouncementsDTO>) => invoke(() => desktopAPI.setAnnouncements({...current, ...patch}));
+    const cue = (id: "user-join" | "user-leave", title: string) => <SettingToggle
+        title={title} description={m.settings.announce.cueHint}
+        checked={view.soundCues?.[id] !== false}
+        onChange={(value) => invoke(() => desktopAPI.setSoundCue(id, value))}/>;
     return <section className="settings-card"><h3>{m.settings.announce.title}</h3>
         <p className="device-hint">{m.settings.announce.hint}</p>
+        {cue("user-join", m.settings.announce.joinCue)}
+        {cue("user-leave", m.settings.announce.leaveCue)}
         <SettingToggle title={m.settings.announce.join} description={m.settings.announce.joinHint}
                        checked={current.join} onChange={(join) => apply({join})}/>
         <SettingToggle title={m.settings.announce.leave} description={m.settings.announce.leaveHint}

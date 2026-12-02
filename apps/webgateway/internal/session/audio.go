@@ -28,14 +28,16 @@ type AudioSettings struct {
 	MuteOnAway       bool    `json:"muteOnAway"`
 	DeafenOnAway     bool    `json:"deafenOnAway"`
 	// Spoken join, leave, away and return phrases of other participants, at
-	// SoundVolume. These events have no tone: with its phrase off, an event
-	// is silent.
+	// SoundVolume. Each event first plays its short tone; CueJoin and
+	// CueLeave switch the join and leave tones.
 	AnnounceJoin     bool   `json:"announceJoin"`
 	AnnounceLeave    bool   `json:"announceLeave"`
 	AnnounceAway     bool   `json:"announceAway"`
 	AnnounceReturned bool   `json:"announceReturned"`
 	AnnounceVoice    string `json:"announceVoice"`
 	AnnounceLanguage string `json:"announceLanguage"`
+	CueJoin          bool   `json:"cueJoin"`
+	CueLeave         bool   `json:"cueLeave"`
 }
 
 type AudioChange struct {
@@ -65,6 +67,8 @@ func audioSnapshot(core *clientcore.App) AudioSettings {
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
 		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned,
 		AnnounceVoice: announce.Voice, AnnounceLanguage: announce.Language,
+		CueJoin:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserJoin),
+		CueLeave: soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
 	}
 }
 
@@ -81,6 +85,8 @@ func (settings AudioSettings) apply(core *clientcore.App) error {
 			Join: settings.AnnounceJoin, Leave: settings.AnnounceLeave, Away: settings.AnnounceAway, Returned: settings.AnnounceReturned,
 			Voice: settings.AnnounceVoice, Language: settings.AnnounceLanguage,
 		}),
+		core.SetSoundCue(soundprefs.CueUserJoin, settings.CueJoin),
+		core.SetSoundCue(soundprefs.CueUserLeave, settings.CueLeave),
 	)
 }
 
@@ -234,6 +240,10 @@ func (change AudioChange) apply(core *clientcore.App) error {
 			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Away = *change.Enabled })
 		case "announceReturned":
 			return updateAnnouncements(core, func(a *soundprefs.Announcements) { a.Returned = *change.Enabled })
+		case "cueJoin":
+			return core.SetSoundCue(soundprefs.CueUserJoin, *change.Enabled)
+		case "cueLeave":
+			return core.SetSoundCue(soundprefs.CueUserLeave, *change.Enabled)
 		default:
 			return ErrInvalidAudioSetting
 		}
