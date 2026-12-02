@@ -4,7 +4,7 @@
 // Every clip is one phrase in one language and voice (see clipfile for the
 // layout). The whole set is about a hundred kilobytes, so it is embedded into
 // every client binary and needs no network or text-to-speech engine at run
-// time. cmd/voice-prompts rebuilds the clips from WAV recordings.
+// time.
 package voiceprompts
 
 import (

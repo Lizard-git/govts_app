@@ -1,7 +1,7 @@
 // Package clipfile is the storage layout of the announcement clips embedded
 // by internal/voiceprompts: 20 ms Opus frames of 48 kHz mono speech behind a
-// small header. It is separate from voiceprompts so cmd/voice-prompts can
-// write clips before any exist to embed.
+// small header. The client only decodes; Encode writes a clip in the same
+// layout.
 package clipfile
 
 import (
