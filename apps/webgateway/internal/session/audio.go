@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -273,11 +274,22 @@ func updateAnnouncements(core *clientcore.App, change func(*soundprefs.Announcem
 
 // PreviewAnnouncements speaks every phrase of the saved voice
 // through the session's audio. It returns at once; the phrases play over the
-// next few seconds.
+// next few seconds. A new preview replaces a running one, as on desktop: the
+// phrase already playing finishes, the rest of the old preview is dropped.
 func (s *Session) PreviewAnnouncements() error {
 	if s.ctx.Err() != nil {
 		return ErrExpired
 	}
-	go s.Core.PlayAnnouncementPreviewInSession(s.ctx)
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.previewMu.Lock()
+	if s.previewCancel != nil {
+		s.previewCancel()
+	}
+	s.previewCancel = cancel
+	s.previewMu.Unlock()
+	go func() {
+		defer cancel()
+		s.Core.PlayAnnouncementPreviewInSession(ctx)
+	}()
 	return nil
 }

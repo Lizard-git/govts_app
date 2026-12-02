@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { APIError, currentSession, logout, messageFor, post, publicConfig } from "./api/http";
 import { useGateway } from "./api/useGateway";
-import type { LoginMode, Participant, WebSession } from "./api/types";
+import type { LoginMode, MemberJoined, Participant, Snapshot, WebSession } from "./api/types";
 import { Icon } from "./components/Icon";
 import { useWorkspaceResize } from "./components/useWorkspaceResize";
 import symbol from "./assets/sonoryx-symbol.svg?no-inline";
@@ -14,7 +14,7 @@ import { useScreenShare } from "./features/screen/useScreenShare";
 import { ScreenTile, ScreenViewer } from "./features/screen/ScreenTile";
 import { AudioSettings } from "./features/settings/AudioSettings";
 import { AdminPanel } from "./features/admin/AdminPanel";
-import { notifyWhenHidden } from "./features/chat/notifications";
+import { notifyMemberJoined } from "./features/chat/notifications";
 
 function savedDevice(kind: "capture" | "playback") {
   try { return localStorage.getItem("sonoryx.web." + kind) ?? ""; } catch { return ""; }
@@ -24,13 +24,16 @@ function saveDevice(kind: "capture" | "playback", value: string) {
   try { localStorage.setItem("sonoryx.web." + kind, value); } catch { /* Keep this tab's selection. */ }
 }
 
-// channelMembers lists the session IDs of the other participants in a channel.
-function channelMembers(participants: Participant[], channelId: string | undefined, self: string | undefined) {
-  return participants.filter((person) => person.channelId === channelId && person.id !== self).map(({ id }) => id);
-}
-
 function Workspace({ session, expired, signedOut }: { session: WebSession; expired: () => void; signedOut: () => void }) {
-  const { view, events, socketState, connection, send } = useGateway(session, expired);
+  // The client core reports someone else entering the channel; the page only
+  // shows it, as a browser notification while the tab is in the background.
+  const channels = useRef<Snapshot["channels"]>([]);
+  const memberJoined = useCallback((event: MemberJoined) => {
+    const channel = channels.current.find(({ id }) => id === event.channelId);
+    if (channel) notifyMemberJoined(event.name, channel.name, channel.id);
+  }, []);
+  const { view, events, socketState, connection, send } = useGateway(session, expired, memberJoined);
+  useEffect(() => { channels.current = view?.channels ?? []; }, [view?.channels]);
   const workspaceResize = useWorkspaceResize();
   const [busy, setBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -111,20 +114,6 @@ function Workspace({ session, expired, signedOut }: { session: WebSession; expir
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [connected, busy, voice.micBusy, voice.toggleMicrophone, view?.deafened, local?.away, change]);
-
-  // Someone else entering the current channel raises the same browser
-  // notification as a chat message while the tab is in the background. The
-  // first view of a channel and a reconnect set the baseline.
-  const presence = useRef<{ key: string; members: Set<string> }>();
-  useEffect(() => {
-    const key = connected && room ? `${connection}|${view?.sessionId}|${room.id}` : "";
-    const members = new Set(channelMembers(view?.participants ?? [], room?.id, view?.sessionId));
-    const previous = presence.current;
-    presence.current = { key, members };
-    if (!key || previous?.key !== key || !room) return;
-    const arrived = (view?.participants ?? []).filter(({ id }) => members.has(id) && !previous.members.has(id));
-    if (arrived.length) notifyWhenHidden(arrived.map(({ name }) => name).join(", "), `Теперь в канале «${room.name}»`, "sonoryx-presence-" + room.id);
-  }, [connected, connection, room, view?.sessionId, view?.participants]);
 
   async function leave() {
     setLeaving(true);

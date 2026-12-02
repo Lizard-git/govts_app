@@ -28,7 +28,8 @@ import type {AudioMeterDTO, ConnectRequest, ChatRequestDTO} from "../bindings/un
 
 export type ServerIdentityChange = {endpoint: string; previousFingerprint: string; newFingerprint: string};
 export type MediaServerIdentity = {fingerprint: string; trusted: boolean; known: boolean; server: string; sessionId: string; context: string; previousFingerprint: string};
-export type AnnouncementsDTO = {join: boolean; leave: boolean; away: boolean; returned: boolean; volume: number; voice: string; language: string};
+export type MemberJoinedDTO = {sessionId: string; name: string; channelId: string};
+export type AnnouncementsDTO ={join: boolean; leave: boolean; away: boolean; returned: boolean; volume: number; voice: string; language: string};
 export type ClientViewDTO = import("../bindings/uniclog.io/sonoryx/apps/desktop/internal/wails").ClientViewDTO & {
     serverIdentityChange?: ServerIdentityChange | null;
 };
@@ -182,4 +183,7 @@ export const desktopAPI = {
     onEventLogChanged: (listener: () => void) => Events.On("client-event-log-changed", listener),
     onAudioMeter: (listener: (sample: AudioMeterDTO) => void) =>
         Events.On("audio-meter", (event) => listener(event.data as AudioMeterDTO)),
+    // The client core saw someone else enter the local channel.
+    onMemberJoined: (listener: (event: MemberJoinedDTO) => void) =>
+        Events.On("member-joined", (event) => listener(event.data as MemberJoinedDTO)),
 };

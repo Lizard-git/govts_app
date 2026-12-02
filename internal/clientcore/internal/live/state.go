@@ -26,6 +26,10 @@ type State struct {
 	announceStreak     announceStreak // Paces spoken phrases. Guarded by mu.
 	speaking           map[uint64]time.Time
 	Audio              *AudioControlState
+
+	// memberSubscribers receive MemberEvent values. Guarded by mu.
+	memberSubscribers map[chan MemberEvent]struct{}
+
 	// savedVolumes holds remembered participant volumes for the current server;
 	// volumeResolved holds sessions they were already applied to. Guarded by mu.
 	savedVolumes            map[int64]map[int64]float32

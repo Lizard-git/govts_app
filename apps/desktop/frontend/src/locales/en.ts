@@ -468,6 +468,8 @@ export const en = {
         rememberVolumesHint: "Volume and Mute are saved for your account on this server and applied when the participant comes back.",
         tray: "Close to tray",
         trayHint: "The close button hides the window in the tray. The app and voice keep running. Without this, close quits Sonoryx.",
+        memberPopups: "Popup when someone joins the channel",
+        memberPopupsHint: "Shows who entered your channel while the Sonoryx window is in the background. Channels with notifications off stay quiet.",
         vadLevel: "By loudness",
         vadSpeech: "Speech detection",
         vadHybrid: "Hybrid",

@@ -43,7 +43,8 @@ type Settings struct {
 	// SoundCues lists button cues the user turned off. A missing id stays on.
 	SoundCues map[string]bool `json:"soundCues,omitempty"`
 	// Announcements are the spoken join, leave, away and return phrases. A
-	// missing value means the defaults: all on, volume 0.5, female voice,
+	// missing value means the defaults: joins and leaves on, away and return
+	// off, volume 0.5, female voice,
 	// interface language.
 	Announcements *Announcements `json:"announcements,omitempty"`
 	RecentServers []RecentServer `json:"recentServers,omitempty"`
@@ -68,9 +69,9 @@ type Settings struct {
 type Announcements struct {
 	Join  bool `json:"join"`
 	Leave bool `json:"leave"`
-	// Away speaks another participant stepping away. Missing means on.
+	// Away speaks another participant stepping away. Missing means off.
 	Away *bool `json:"away,omitempty"`
-	// Returned speaks another participant coming back. Missing means on.
+	// Returned speaks another participant coming back. Missing means off.
 	Returned *bool   `json:"returned,omitempty"`
 	Volume   float32 `json:"volume"`
 	Voice    string  `json:"voice"`

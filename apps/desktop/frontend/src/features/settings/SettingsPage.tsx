@@ -10,6 +10,7 @@ import {LocaleSwitch, useLocale} from "../../locales/Locale";
 import {InterfaceSettings} from "./InterfaceSettings";
 import {HotkeySettings} from "./HotkeySettings";
 import {loadReduceMotion, saveReduceMotion} from "./motion";
+import {loadMemberPopups, saveMemberPopups} from "../chat/memberPopups";
 import {AudioWaveform, PreviewButton, SensitivitySlider, SoundPackPreview} from "./AudioPreview";
 
 function vadModeOptions(m: Messages): SelectOption[] {
@@ -42,6 +43,7 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
 }) {
     const {m} = useLocale();
     const [reduceMotion, setReduceMotion] = useState(loadReduceMotion);
+    const [memberPopups, setMemberPopups] = useState(loadMemberPopups);
     const [sensitivity, setSensitivity] = useState(view.audio.vadSensitivity);
     useEffect(() => setSensitivity(view.audio.vadSensitivity), [view.audio.vadSensitivity]);
     const [rnnoiseSensitivity, setRNNoiseSensitivity] = useState(view.audio.rnnoiseSensitivity);
@@ -248,6 +250,9 @@ export function SettingsPage({view, invoke, appearance, setTheme, updateAppearan
                                            throw error;
                                        }
                                    })}/>
+                    <SettingToggle title={m.settings.memberPopups} description={m.settings.memberPopupsHint}
+                                   checked={memberPopups}
+                                   onChange={async (value) => { saveMemberPopups(value); setMemberPopups(value); }}/>
                 </section>
                 <section className="settings-card">
                     <SettingToggle title={m.settings.rememberVolumes} description={m.settings.rememberVolumesHint}
@@ -293,7 +298,7 @@ function SettingToggle({title, description, checked, disabled, onChange}: {
     </div>;
 }
 
-const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: true, returned: true, volume: 0.5, voice: "female", language: ""};
+const defaultAnnouncements: AnnouncementsDTO = {join: true, leave: true, away: false, returned: false, volume: 0.5, voice: "female", language: ""};
 
 // AnnouncementSettings: spoken join and leave phrases and the join and leave
 // cues they replace. A cue whose event is announced shows as off and locked.

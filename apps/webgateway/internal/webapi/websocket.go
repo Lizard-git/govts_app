@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"golang.org/x/time/rate"
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
+	"uniclog.io/sonoryx/internal/clientcore"
 )
 
 var requestID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -49,6 +50,8 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 	defer unsubscribe()
 	events, unwatchEvents := s.Core.SubscribeEvents(ctx)
 	defer unwatchEvents()
+	members, unwatchMembers := s.Core.SubscribeMembers(ctx)
+	defer unwatchMembers()
 	results := make(chan result, 8)
 	commands := make(chan command, 8)
 	readDone := make(chan struct{})
@@ -160,6 +163,14 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			eventCursor = entries[len(entries)-1].Sequence
+		case member, ok := <-members:
+			if !ok {
+				return
+			}
+			encoded, err := json.Marshal(memberJoinedView(member))
+			if err != nil || write(encoded) != nil {
+				return
+			}
 		case reply := <-results:
 			encoded, err := json.Marshal(reply)
 			if err != nil || write(encoded) != nil {
@@ -191,6 +202,19 @@ func (h *handler) events(w http.ResponseWriter, r *http.Request) {
 			dirty = true
 		}
 	}
+}
+
+// memberJoined tells the page that someone else entered the local channel; the
+// page decides whether to notify.
+type memberJoined struct {
+	Type      string `json:"type"`
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name"`
+	ChannelID string `json:"channelId"`
+}
+
+func memberJoinedView(event clientcore.MemberEvent) memberJoined {
+	return memberJoined{Type: "member-joined", SessionID: decimal(event.SessionID), Name: event.Name, ChannelID: decimal(event.ChannelID)}
 }
 
 type eventBatch struct {

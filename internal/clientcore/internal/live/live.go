@@ -207,6 +207,7 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 		before[p.SessionID] = p
 	}
 	var joined, left, away, returned bool
+	var arrived []domain.Participant
 	for _, p := range s.snapshot.Participants {
 		if p.SessionID == s.sessionID {
 			continue
@@ -218,6 +219,7 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 		switch {
 		case isHere && !wasHere:
 			joined = true
+			arrived = append(arrived, p)
 		case wasHere && !isHere:
 			left = true
 		case isHere && old.Away != p.Away:
@@ -235,6 +237,9 @@ func (s *State) queueParticipantDiffLocked(previous []domain.Participant) {
 	}
 	if joined {
 		s.queueRecoveredCueLocked(NotificationJoined)
+	}
+	for _, p := range arrived {
+		s.publishJoinedLocked(p, local)
 	}
 	if left {
 		s.queueRecoveredCueLocked(NotificationLeft)
@@ -455,6 +460,9 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 	var line string
 	var notification NotificationSoundKind
 	var removeVolumeID uint64
+	// arrived is another participant entering the local channel, published
+	// once the new snapshot is in place.
+	var arrived *domain.Participant
 	switch e.Kind {
 	case domain.ParticipantJoined:
 		if index >= 0 || len(next.Participants) >= MaxSnapshotParticipants {
@@ -466,6 +474,8 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 		line = fmt.Sprintf("+ %s connected (%s)", terminalText(e.Participant.DisplayName), channelName(e.Participant.ChannelID))
 		if e.Participant.SessionID != s.sessionID && e.Participant.ChannelID == localChannel {
 			notification = NotificationJoined
+			joined := e.Participant
+			arrived = &joined
 		}
 	case domain.ParticipantLeft:
 		if index < 0 {
@@ -493,6 +503,8 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 			}
 		} else if oldChannel != localChannel && e.ChannelID == localChannel {
 			notification = NotificationJoined
+			moved := *p
+			arrived = &moved
 		} else if oldChannel == localChannel && e.ChannelID != localChannel {
 			notification = NotificationLeft
 		}
@@ -607,6 +619,9 @@ func (s *State) ApplyEvent(generation uint64, e domain.StateEvent) bool {
 		return false
 	}
 	s.snapshot = next
+	if arrived != nil {
+		s.publishJoinedLocked(*arrived, localChannel)
+	}
 	if removeVolumeID != 0 {
 		s.Audio.RemoveParticipantVolume(removeVolumeID)
 		delete(s.volumeResolved, removeVolumeID)

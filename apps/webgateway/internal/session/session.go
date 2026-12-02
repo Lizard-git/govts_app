@@ -46,6 +46,10 @@ type Session struct {
 
 	errMu      sync.RWMutex
 	voiceError string
+
+	// previewCancel stops the running announcement preview. Guarded by previewMu.
+	previewMu     sync.Mutex
+	previewCancel context.CancelFunc
 }
 
 func (s *Session) Context() context.Context { return s.ctx }

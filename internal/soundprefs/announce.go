@@ -26,10 +26,11 @@ type Announcements struct {
 	Language string
 }
 
-// DefaultAnnouncements speaks every event in a female Russian voice.
+// DefaultAnnouncements speaks joins and leaves in a female Russian voice;
+// away and return keep their tone cues until the user turns them on.
 func DefaultAnnouncements() Announcements {
 	return Announcements{
-		Join: true, Leave: true, Away: true, Returned: true, Volume: DefaultAnnounceVolume,
+		Join: true, Leave: true, Away: false, Returned: false, Volume: DefaultAnnounceVolume,
 		Voice: DefaultAnnounceVoice, Language: DefaultAnnounceLanguage,
 	}
 }

@@ -68,7 +68,7 @@ func (s *Service) restoreAnnouncements(saved *clientsettings.Announcements) erro
 	value := soundprefs.DefaultAnnouncements()
 	language := ""
 	if saved != nil {
-		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away == nil || *saved.Away, Returned: saved.Returned == nil || *saved.Returned, Volume: saved.Volume, Voice: saved.Voice}
+		value = soundprefs.Announcements{Join: saved.Join, Leave: saved.Leave, Away: saved.Away != nil && *saved.Away, Returned: saved.Returned != nil && *saved.Returned, Volume: saved.Volume, Voice: saved.Voice}
 		language = saved.Language
 	}
 	s.settingsMu.Lock()

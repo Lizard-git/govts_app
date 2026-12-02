@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { messageFor, post, request } from "../../api/http";
 import { Icon } from "../../components/Icon";
 import { applyAppearance, fontFamilies, fontSizes, fontStack, readAppearance, themes } from "./appearance";
-import { notificationsEnabled, setNotifications } from "../chat/notifications";
+import { memberNotificationsEnabled, notificationsEnabled, setMemberNotifications, setNotifications } from "../chat/notifications";
 import { Toggle } from "../../components/Toggle";
 
 interface AudioConfig {
@@ -44,6 +44,7 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
   const [error, setError] = useState("");
   const [appearance, setAppearance] = useState(readAppearance);
   const [notify, setNotify] = useState(notificationsEnabled);
+  const [notifyMembers, setNotifyMembers] = useState(memberNotificationsEnabled);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -177,7 +178,11 @@ export function AudioSettings({ close, capture, playback, onCapture, onPlayback 
               setNotify(value);
               if (checked && !value) setError("Браузер не разрешил уведомления");
             }).catch((reason) => setError(messageFor(reason)));
-          }}>Уведомления о сообщениях и входе в канал, пока вкладка открыта в фоне</Toggle>
+          }}>Уведомления о сообщениях, пока вкладка открыта в фоне</Toggle>
+          <Toggle checked={notify && notifyMembers} disabled={!notify} onChange={(checked) => {
+            setMemberNotifications(checked);
+            setNotifyMembers(checked);
+          }}>Уведомления о входе в канал, пока вкладка открыта в фоне</Toggle>
           <p className="empty">В активной вкладке Ctrl+Alt+M управляет микрофоном, Ctrl+Alt+D — звуком, Ctrl+Alt+E — статусом.</p>
         </>}
       </div>

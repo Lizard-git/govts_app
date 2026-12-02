@@ -104,7 +104,9 @@ export interface ClientEvent {
   kind: string;
   message: string;
 }
-export type ServerEvent = Snapshot | { type: "events"; events: ClientEvent[] } |
+// MemberJoined: the client core saw someone else enter the local channel.
+export interface MemberJoined { type: "member-joined"; sessionId: string; name: string; channelId: string }
+export type ServerEvent = Snapshot | { type: "events"; events: ClientEvent[] } | MemberJoined |
   { type: "result"; id: string; ok: boolean; error?: string; page?: ChatPage };
 export type Send = (command: Command) => Promise<ChatPage | undefined>;
 

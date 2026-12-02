@@ -23,6 +23,7 @@ import {ChatPanel} from "./features/chat/ChatPanel";
 import {DialogList} from "./features/chat/DialogList";
 import {ChatStore} from "./features/chat/chatStore";
 import {channelMuted, channelNotificationScope, messagePreview, setChannelMuted, useMutedChannels} from "./features/chat/channelNotifications";
+import {loadMemberPopups} from "./features/chat/memberPopups";
 import {useWorkspaceResize} from "./components/useWorkspaceResize";
 import {useFittingTabs} from "./components/useFittingTabs";
 import {UpdateButton, UpdateDialog, useUpdates} from "./features/updates/Updates";
@@ -64,7 +65,7 @@ const emptyView: ClientViewDTO = {
     muteOnAway: true,
     deafenOnAway: false,
     soundCues: null,
-    announcements: {join: true, leave: true, away: true, returned: true, volume: 0.5, voice: "female", language: ""},
+    announcements: {join: true, leave: true, away: false, returned: false, volume: 0.5, voice: "female", language: ""},
 };
 
 function App() {
@@ -149,25 +150,30 @@ function MainApp({appearance, setTheme, updateAppearance}: {
     // reload in development): the effect above must then build a new store, not keep
     // using the disposed one, whose requests never reach Go.
     useEffect(() => () => { chatStoreRef.current?.dispose(); chatStoreRef.current = null; }, []);
-    // Someone else entering the local channel raises the message popup while
-    // the window is out of focus, unless the channel's notifications are off.
-    // The first view of a channel, a reconnect or a move of our own sets the
-    // baseline and announces nobody.
-    const presenceRef = useRef<{key: string; members: Set<string>} | null>(null);
+    // The client core reports someone else entering the local channel. When the
+    // user turned these popups on and the channel's notifications are not off,
+    // the names arriving together show as one popup; Go shows it only while the
+    // window is out of focus.
     useEffect(() => {
-        const connected = view.connectionStatus === "connected" && view.channelId !== "0";
-        const key = connected ? `${view.chatContext}|${view.sessionId}|${view.channelId}` : "";
-        const members = new Set((view.participants ?? [])
-            .filter((p) => p.channelId === view.channelId && p.sessionId !== view.sessionId).map((p) => p.sessionId));
-        const previous = presenceRef.current;
-        presenceRef.current = {key, members};
-        if (!connected || previous?.key !== key) return;
-        const arrived = (view.participants ?? []).filter((p) => members.has(p.sessionId) && !previous.members.has(p.sessionId));
-        const {channels, scope, m} = noticeRef.current;
-        if (!arrived.length || channelMuted(scope, view.channelId)) return;
-        const channel = channels?.find((item) => item.id === view.channelId)?.name ?? "";
-        void desktopAPI.presencePopup(arrived.map((p) => p.displayName).join(", "), m.channels.arrivedIn(channel)).catch(() => undefined);
-    }, [view.connectionStatus, view.chatContext, view.sessionId, view.channelId, view.participants]);
+        let names: string[] = [];
+        let channelId = "";
+        let timer = 0;
+        const flush = () => {
+            timer = 0;
+            const {channels, scope, m} = noticeRef.current;
+            const arrived = names;
+            names = [];
+            if (!arrived.length || !loadMemberPopups() || channelMuted(scope, channelId)) return;
+            const channel = channels?.find((item) => item.id === channelId)?.name ?? "";
+            void desktopAPI.presencePopup(arrived.join(", "), m.channels.arrivedIn(channel)).catch(() => undefined);
+        };
+        const off = desktopAPI.onMemberJoined((event) => {
+            if (event.channelId !== channelId) { names = []; channelId = event.channelId; }
+            if (!names.includes(event.name)) names.push(event.name);
+            if (!timer) timer = window.setTimeout(flush, 300);
+        });
+        return () => { off(); window.clearTimeout(timer); };
+    }, []);
     useEffect(() => {
         chatStore?.setConnected(view.connectionStatus === "connected");
     }, [chatStore, view.connectionStatus]);
