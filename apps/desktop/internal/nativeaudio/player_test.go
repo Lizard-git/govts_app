@@ -2,6 +2,8 @@ package nativeaudio
 
 import (
 	"bytes"
+	"encoding/binary"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -43,4 +45,72 @@ func TestPlaybackBufferConcurrentReadWriteClear(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func pcm(samples ...int16) []byte {
+	out := make([]byte, 2*len(samples))
+	for i, sample := range samples {
+		binary.LittleEndian.PutUint16(out[2*i:], uint16(sample))
+	}
+	return out
+}
+
+func samplesOf(data []byte) []int16 {
+	out := make([]int16, len(data)/2)
+	for i := range out {
+		out[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
+	}
+	return out
+}
+
+func TestPlaybackBufferCountsDeviceTicks(t *testing.T) {
+	b := &playbackBuffer{limit: 40, frame: 4}
+	if ticks := b.read(make([]byte, 6)); ticks != 1 {
+		t.Fatalf("first read ticks = %d, want 1", ticks)
+	}
+	// Silence counts too: the device clock runs whether or not audio is queued.
+	if ticks := b.read(make([]byte, 2)); ticks != 1 {
+		t.Fatalf("second read ticks = %d, want 1", ticks)
+	}
+	if ticks := b.read(make([]byte, 3)); ticks != 0 {
+		t.Fatalf("partial read ticks = %d, want 0", ticks)
+	}
+}
+
+func TestPlaybackBufferRebuildsLeadAfterRunningDry(t *testing.T) {
+	b := &playbackBuffer{limit: 40, frame: 4, fade: 2, starved: true}
+	// The device reads 8 bytes per period, so the lead is two 4-byte frames.
+	b.read(make([]byte, 8))
+	b.push(pcm(1000, 1000))
+	out := make([]byte, 8)
+	b.read(out)
+	if got, want := samplesOf(out), []int16{0, 0, 500, 1000}; !slices.Equal(got, want) {
+		t.Fatalf("resumed playback = %v, want %v", got, want)
+	}
+}
+
+func TestPlaybackBufferFadesOutWhenRunningDry(t *testing.T) {
+	b := &playbackBuffer{limit: 40, fade: 4}
+	b.push(pcm(1000, 1000, 1000, 1000))
+	out := make([]byte, 12)
+	b.read(out)
+	if got, want := samplesOf(out), []int16{1000, 1000, 666, 333, 0, 0}; !slices.Equal(got, want) {
+		t.Fatalf("drained playback = %v, want %v", got, want)
+	}
+	if !b.starved {
+		t.Fatal("running dry did not mark the buffer starved")
+	}
+}
+
+func TestPlaybackBufferOverflowSplicesDownToTarget(t *testing.T) {
+	b := &playbackBuffer{limit: 16, target: 8, fade: 4}
+	b.push(pcm(100, 100, 100, 100, 100, 100))
+	if dropped := b.push(pcm(200, 200, 200)); dropped != 10 {
+		t.Fatalf("dropped = %d bytes, want 10", dropped)
+	}
+	out := make([]byte, 8)
+	b.read(out)
+	if got, want := samplesOf(out), []int16{100, 166, 200, 200}; !slices.Equal(got, want) {
+		t.Fatalf("spliced playback = %v, want %v", got, want)
+	}
 }

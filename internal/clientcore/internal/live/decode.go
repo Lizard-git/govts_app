@@ -193,6 +193,14 @@ func DecodeLoop(
 			if !ok {
 				return nil
 			}
+			if frame.PlayoutTick {
+				select {
+				case pcmOutCh <- audio.MediaPCMFrame{PlayoutTick: true}:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				continue
+			}
 
 			decoders.Prune(state)
 			if state != nil && !state.VoiceMediaAllowed(frame.SenderID, frame.Voice) {
@@ -229,7 +237,15 @@ func DecodeLoop(
 					continue
 				}
 				pcmFrame.PlaybackEpoch = epoch
-				pcmFrame.Samples = scalePCM(pcmFrame.Samples, states[0].Audio.ParticipantVolume(frame.SenderID))
+				// The mixer applies the volume to the float sum; clamping a
+				// boosted voice here clipped it before the mix limiter saw it.
+				volume := states[0].Audio.ParticipantVolume(frame.SenderID)
+				if volume == 0 {
+					continue
+				}
+				if volume != DefaultParticipantVolume {
+					pcmFrame.Gain = volume
+				}
 			}
 
 			select {
@@ -241,6 +257,8 @@ func DecodeLoop(
 	}
 }
 
+// scalePCM applies a volume to one stream with int16 saturation. Live playback
+// no longer uses it: the mixer scales and limits the sum (mixer.go).
 func scalePCM(samples []int16, gain float32) []int16 {
 	if gain == DefaultParticipantVolume {
 		return samples

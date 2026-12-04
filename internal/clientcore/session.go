@@ -100,7 +100,13 @@ func runSession(parent context.Context, conn *udp.ClientPacketConn, state *voice
 		return voiceclient.DecodeLoop(ctx, func() (audio.Decoder, error) { return audio.NewOpusDecoder(codecConfig) }, orderedInCh, decodedCh, state)
 	})
 	supervisor.GoNamed("jitter", func(ctx context.Context) error {
-		return voiceclient.JitterLoop(ctx, encodedInCh, orderedInCh, voiceclient.DefaultJitterDepth, state)
+		// The output device paces playout when it can; the web gateway has
+		// no device and keeps the 20 ms timer.
+		var deviceTicks <-chan struct{}
+		if clock, ok := player.(audio.PlayoutClock); ok {
+			deviceTicks = clock.PlayoutTicks()
+		}
+		return voiceclient.JitterLoopWithClock(ctx, encodedInCh, orderedInCh, voiceclient.DefaultJitterDepth, deviceTicks, state)
 	})
 	supervisor.GoNamed("heartbeat", func(ctx context.Context) error {
 		return networkLoop("heartbeat", func() error { return voiceclient.HeartbeatLoop(ctx, conn, state) })

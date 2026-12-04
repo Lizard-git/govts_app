@@ -279,14 +279,24 @@ type SwitchablePlayer struct {
 	deviceID string
 	deafened bool
 	closed   bool
+	// ticks outlives device switches: every MalgoPlayer this player opens
+	// sends its device ticks here, so the pipeline keeps one playout clock.
+	ticks chan struct{}
 }
 
 func NewSwitchablePlayer(config audio.CodecConfig, deviceID string) (*SwitchablePlayer, error) {
-	player, err := NewMalgoPlayer(config, deviceID)
+	ticks := make(chan struct{}, playoutTickBuffer)
+	player, err := newMalgoPlayer(config, deviceID, ticks)
 	if err != nil {
 		return nil, err
 	}
-	return &SwitchablePlayer{config: config, player: player, deviceID: deviceID}, nil
+	return &SwitchablePlayer{config: config, player: player, deviceID: deviceID, ticks: ticks}, nil
+}
+
+// PlayoutTicks implements audio.PlayoutClock. While a switch leaves no device
+// open the channel is quiet and the pipeline falls back to its own timer.
+func (p *SwitchablePlayer) PlayoutTicks() <-chan struct{} {
+	return p.ticks
 }
 
 func (p *SwitchablePlayer) Write(samples []int16) error {
@@ -338,7 +348,7 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 	config := p.config
 	p.mu.Unlock()
 
-	next, err := NewMalgoPlayer(config, deviceID)
+	next, err := newMalgoPlayer(config, deviceID, p.ticks)
 	if err != nil && previous != nil {
 		// Some endpoints, including Remote Desktop audio, accept only one
 		// client. Release the current stream and try the new device again.
@@ -349,9 +359,9 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 		p.mu.Unlock()
 		_ = previous.Close()
 		previous = nil
-		next, err = NewMalgoPlayer(config, deviceID)
+		next, err = newMalgoPlayer(config, deviceID, p.ticks)
 		if err != nil {
-			restored, restoreErr := NewMalgoPlayer(config, oldID)
+			restored, restoreErr := newMalgoPlayer(config, oldID, p.ticks)
 			p.mu.Lock()
 			if p.closed {
 				p.mu.Unlock()
@@ -416,3 +426,4 @@ func (p *SwitchablePlayer) Close() error {
 
 var _ audio.Recorder = (*SwitchableRecorder)(nil)
 var _ audio.DeafenPlayer = (*SwitchablePlayer)(nil)
+var _ audio.PlayoutClock = (*SwitchablePlayer)(nil)

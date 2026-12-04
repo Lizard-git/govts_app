@@ -30,6 +30,9 @@ type MediaFrame struct {
 	Data             []byte
 	Duration         time.Duration
 	Missing          bool
+	// PlayoutTick marks the end of one playout tick. It carries no audio;
+	// the jitter loop sends it after the frames that tick released.
+	PlayoutTick bool
 }
 
 type PCMFrame struct {
@@ -51,6 +54,13 @@ type MediaPCMFrame struct {
 	Samples       []int16
 	Duration      time.Duration
 	Cue           uint8
+	// Gain is the participant volume the mixer applies while summing, so a
+	// boosted voice is limited together with the mix instead of clipping on
+	// its own. Zero means unity.
+	Gain float32
+	// PlayoutTick is the decoded form of MediaFrame.PlayoutTick: every frame
+	// of the tick has reached the mixer, which now mixes one output frame.
+	PlayoutTick bool
 }
 
 // A zero identity denotes local audio/effects. Network ingress always assigns
@@ -70,6 +80,16 @@ type VoiceReference struct {
 // long ago the device last pulled data, so a cue handoff can be logged.
 type PlaybackStats interface {
 	PlaybackStats() (buffered time.Duration, sinceCallback time.Duration)
+}
+
+// PlayoutClock is implemented by players whose output device pulls audio on
+// its own clock. The channel receives one value each time the device has
+// consumed one codec frame, silence included, so the receive pipeline can
+// produce exactly one mixed frame per frame played instead of following a
+// separate timer that drifts against the sound card. Sends never block; a
+// value is dropped when nobody keeps up.
+type PlayoutClock interface {
+	PlayoutTicks() <-chan struct{}
 }
 
 type Encoder interface {
