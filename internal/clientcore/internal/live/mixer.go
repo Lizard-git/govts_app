@@ -65,11 +65,6 @@ func cueWakeFrames(epoch uint64) []audio.MediaPCMFrame {
 // period and modulates the voices. With 4–8 overlapping loud voices this
 // leaves 5–17 dB less energy at frequencies absent from the input than the
 // old clamp did.
-// mixSilenceFill is how many empty clocked ticks after audio are sent as
-// silent frames: 100 ms, the most the output queue holds, so a pause the queue
-// still spans keeps its length.
-const mixSilenceFill = 5
-
 const (
 	mixLimitThreshold  = 29491
 	mixLimitHold       = 50 * time.Millisecond
@@ -81,6 +76,11 @@ var (
 	mixLimitHoldSamples = int(mixLimitHold.Seconds() * mixLimitSampleRate)
 	mixLimitDecay       = float32(math.Exp(-1 / (mixLimitRelease.Seconds() * mixLimitSampleRate)))
 )
+
+// mixSilenceFill is how many empty clocked ticks after audio are sent as
+// silent frames: 100 ms, the most the output queue holds, so a pause the queue
+// still spans keeps its length.
+const mixSilenceFill = 5
 
 type peakLimiter struct {
 	envelope float32

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"uniclog.io/sonoryx/internal/audio"
@@ -237,8 +236,9 @@ func DecodeLoop(
 					continue
 				}
 				pcmFrame.PlaybackEpoch = epoch
-				// The mixer applies the volume to the float sum; clamping a
-				// boosted voice here clipped it before the mix limiter saw it.
+				// The volume rides on the frame and the mixer applies it to
+				// the float sum: clamping a boosted voice here clipped it
+				// before the mix limiter saw it.
 				volume := states[0].Audio.ParticipantVolume(frame.SenderID)
 				if volume == 0 {
 					continue
@@ -255,17 +255,4 @@ func DecodeLoop(
 			}
 		}
 	}
-}
-
-// scalePCM applies a volume to one stream with int16 saturation. Live playback
-// no longer uses it: the mixer scales and limits the sum (mixer.go).
-func scalePCM(samples []int16, gain float32) []int16 {
-	if gain == DefaultParticipantVolume {
-		return samples
-	}
-	result := make([]int16, len(samples))
-	for i, sample := range samples {
-		result[i] = clampInt16(int64(math.Round(float64(sample) * float64(gain))))
-	}
-	return result
 }
