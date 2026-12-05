@@ -281,12 +281,14 @@ type SwitchablePlayer struct {
 	closed   bool
 	// ticks outlives device switches: every MalgoPlayer this player opens
 	// sends its device ticks here, so the pipeline keeps one playout clock.
+	// Only the current player ticks; a new one is opened without the clock
+	// and gets it when it replaces the old one.
 	ticks chan struct{}
 }
 
 func NewSwitchablePlayer(config audio.CodecConfig, deviceID string) (*SwitchablePlayer, error) {
 	ticks := make(chan struct{}, playoutTickBuffer)
-	player, err := newMalgoPlayer(config, deviceID, ticks)
+	player, err := newMalgoPlayer(config, deviceID, ticks, true)
 	if err != nil {
 		return nil, err
 	}
@@ -297,6 +299,16 @@ func NewSwitchablePlayer(config audio.CodecConfig, deviceID string) (*Switchable
 // open the channel is quiet and the pipeline falls back to its own timer.
 func (p *SwitchablePlayer) PlayoutTicks() <-chan struct{} {
 	return p.ticks
+}
+
+func (p *SwitchablePlayer) drainTicks() {
+	for {
+		select {
+		case <-p.ticks:
+		default:
+			return
+		}
+	}
 }
 
 func (p *SwitchablePlayer) Write(samples []int16) error {
@@ -348,7 +360,7 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 	config := p.config
 	p.mu.Unlock()
 
-	next, err := newMalgoPlayer(config, deviceID, p.ticks)
+	next, err := newMalgoPlayer(config, deviceID, p.ticks, false)
 	if err != nil && previous != nil {
 		// Some endpoints, including Remote Desktop audio, accept only one
 		// client. Release the current stream and try the new device again.
@@ -359,9 +371,9 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 		p.mu.Unlock()
 		_ = previous.Close()
 		previous = nil
-		next, err = newMalgoPlayer(config, deviceID, p.ticks)
+		next, err = newMalgoPlayer(config, deviceID, p.ticks, false)
 		if err != nil {
-			restored, restoreErr := newMalgoPlayer(config, oldID, p.ticks)
+			restored, restoreErr := newMalgoPlayer(config, oldID, p.ticks, true)
 			p.mu.Lock()
 			if p.closed {
 				p.mu.Unlock()
@@ -398,7 +410,15 @@ func (p *SwitchablePlayer) Switch(deviceID string) error {
 		_ = next.Close()
 		return err
 	}
+	// Hand the clock over in one step: the old device stops ticking before the
+	// new one starts, and ticks the old one queued are for audio it will
+	// never play.
 	replaced := p.player
+	if replaced != nil {
+		replaced.setClocking(false)
+	}
+	p.drainTicks()
+	next.setClocking(true)
 	p.player = next
 	p.deviceID = deviceID
 	p.mu.Unlock()

@@ -15,10 +15,14 @@ import (
 // frame has a full period to arrive. It is rebuilt with silence whenever the
 // queue ran dry: at the start of every talkspurt and after a late frame.
 //
-// With fade set, running dry fades the last audio out and the next audio in,
-// and an overflow drops to target in one cut spliced with a crossfade, rather
-// than switching to zeros or trimming samples mid-cycle. Zero frame, target
-// or fade keeps the plain behaviour.
+// With fade set, every edge between audio and silence is smoothed: running
+// dry inside a read fades the last audio out; running dry exactly at a read
+// boundary, which the steady state does on every tick, is only known on the
+// next read, so that read starts with a decay from the last sample played; a
+// silent frame (the mixer's filler for an empty tick) starts with the same
+// decay from the queued tail; the next audio fades in. An overflow drops to
+// target in one cut spliced with a crossfade, rather than trimming samples
+// mid-cycle. Zero frame, target or fade keeps the plain behaviour.
 type playbackBuffer struct {
 	mu    sync.Mutex
 	data  []byte
@@ -38,6 +42,14 @@ type playbackBuffer struct {
 	// starved reports that the device last read past the end of the audio,
 	// so the next audio starts with a fade-in and a rebuilt lead.
 	starved bool
+	// sample is one sample frame in bytes (channels × 2); 0 means mono.
+	sample int
+	// played is the last sample frame the device read, the start of a decay
+	// when the queue turns out to be empty.
+	played []byte
+	// silent reports that the last pushed data was all zero, so the next
+	// audio fades in.
+	silent bool
 }
 
 func (b *playbackBuffer) Read(dst []byte) (int, error) {
@@ -56,8 +68,14 @@ func (b *playbackBuffer) read(dst []byte) int {
 	if b.fade > 0 && n < len(dst) {
 		if n > 0 {
 			rampPCM(dst[:n], b.fade, false)
+		} else if !b.starved {
+			// The previous read ended the audio exactly at its boundary.
+			decayPCM(dst, b.played, b.fade)
 		}
 		b.starved = true
+	}
+	if b.fade > 0 {
+		b.played = append(b.played[:0], b.lastSample(dst[:n])...)
 	}
 	if b.frame <= 0 {
 		return 0
@@ -82,6 +100,7 @@ func (b *playbackBuffer) lead() int {
 func (b *playbackBuffer) push(data []byte) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	silent := b.fade > 0 && silentPCM(data)
 	if b.starved && len(b.data) == 0 && b.fade > 0 {
 		b.starved = false
 		resumed := make([]byte, max(0, b.lead()-len(data)), b.lead()+len(data))
@@ -89,6 +108,20 @@ func (b *playbackBuffer) push(data []byte) int {
 		resumed = append(resumed, data...)
 		rampPCM(resumed[at:], b.fade, true)
 		data = resumed
+	} else if b.fade > 0 && silent != b.silent {
+		data = append([]byte(nil), data...)
+		if silent {
+			tail := b.played
+			if len(b.data) > 0 {
+				tail = b.lastSample(b.data)
+			}
+			decayPCM(data, tail, b.fade)
+		} else {
+			rampPCM(data, b.fade, true)
+		}
+	}
+	if b.fade > 0 {
+		b.silent = silent
 	}
 	if len(data) >= b.limit {
 		dropped := len(b.data) + len(data) - b.limit
@@ -127,6 +160,46 @@ func (b *playbackBuffer) clear() {
 	b.data = nil
 	b.starved = true
 	b.mu.Unlock()
+}
+
+// lastSample returns the last sample frame of pcm, nil when pcm is shorter.
+func (b *playbackBuffer) lastSample(pcm []byte) []byte {
+	size := b.sample
+	if size <= 0 {
+		size = 2
+	}
+	if len(pcm) < size {
+		return nil
+	}
+	return pcm[len(pcm)-size:]
+}
+
+// silentPCM reports whether pcm is all zero.
+func silentPCM(pcm []byte) bool {
+	for _, value := range pcm {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// decayPCM overwrites the start of silent pcm with a linear decay from the
+// sample frame from towards zero over at most fade bytes, so audio that
+// stopped at from continues to silence without a step.
+func decayPCM(pcm, from []byte, fade int) {
+	size := len(from)
+	if size == 0 || size%2 != 0 {
+		return
+	}
+	length := min(fade, len(pcm)) / size
+	for i := 0; i < length; i++ {
+		weight := 1 - float32(i+1)/float32(length+1)
+		for c := 0; c < size; c += 2 {
+			sample := float32(int16(binary.LittleEndian.Uint16(from[c:])))
+			binary.LittleEndian.PutUint16(pcm[i*size+c:], uint16(int16(sample*weight)))
+		}
+	}
 }
 
 // rampPCM fades S16LE samples in at the start of pcm or out at its end over at

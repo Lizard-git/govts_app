@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -112,5 +113,63 @@ func TestPlaybackBufferOverflowSplicesDownToTarget(t *testing.T) {
 	b.read(out)
 	if got, want := samplesOf(out), []int16{100, 166, 200, 200}; !slices.Equal(got, want) {
 		t.Fatalf("spliced playback = %v, want %v", got, want)
+	}
+}
+
+func TestPlaybackBufferDecaysWhenAudioEndsOnReadBoundary(t *testing.T) {
+	b := &playbackBuffer{limit: 40, fade: 4}
+	b.push(pcm(1000, 1000))
+	b.read(make([]byte, 4))
+	// The audio ended exactly where the last read did; the next read finds
+	// nothing and continues from the last sample down to silence.
+	out := make([]byte, 6)
+	b.read(out)
+	if got, want := samplesOf(out), []int16{666, 333, 0}; !slices.Equal(got, want) {
+		t.Fatalf("playback after the boundary = %v, want %v", got, want)
+	}
+	if !b.starved {
+		t.Fatal("running dry on a boundary did not mark the buffer starved")
+	}
+}
+
+func TestPlaybackBufferSmoothsSilentFrame(t *testing.T) {
+	b := &playbackBuffer{limit: 40, fade: 4}
+	b.push(pcm(1000, 1000))
+	silence := pcm(0, 0, 0)
+	b.push(silence)
+	b.push(pcm(1000, 1000, 1000))
+	out := make([]byte, 16)
+	b.read(out)
+	if got, want := samplesOf(out), []int16{1000, 1000, 666, 333, 0, 333, 666, 1000}; !slices.Equal(got, want) {
+		t.Fatalf("playback across the silent frame = %v, want %v", got, want)
+	}
+	if !slices.Equal(samplesOf(silence), []int16{0, 0, 0}) {
+		t.Fatal("push changed the caller's frame")
+	}
+}
+
+func TestPlaybackCallbackTicksOnlyWhileClocking(t *testing.T) {
+	ticks := make(chan struct{}, playoutTickBuffer)
+	clock := &atomic.Bool{}
+	callback := playbackCallback(&playbackBuffer{limit: 40, frame: 4}, &atomic.Int64{}, clock, ticks)
+	callback(make([]byte, 8), nil, 0)
+	if len(ticks) != 0 {
+		t.Fatalf("player without the clock sent %d ticks", len(ticks))
+	}
+	clock.Store(true)
+	callback(make([]byte, 8), nil, 0)
+	if len(ticks) != 2 {
+		t.Fatalf("clocking player sent %d ticks, want 2", len(ticks))
+	}
+}
+
+func TestSwitchablePlayerDrainsStaleTicks(t *testing.T) {
+	p := &SwitchablePlayer{ticks: make(chan struct{}, playoutTickBuffer)}
+	for range 3 {
+		p.ticks <- struct{}{}
+	}
+	p.drainTicks()
+	if len(p.ticks) != 0 {
+		t.Fatalf("%d ticks of the replaced device left", len(p.ticks))
 	}
 }

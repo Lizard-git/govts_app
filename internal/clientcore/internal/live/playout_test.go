@@ -69,6 +69,23 @@ func TestJitterLoopTicksOnDeviceAndFallsBackToTimer(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("silent device did not fall back to the timer")
 	}
+	// That fallback tick covered an interval the device has not reported yet:
+	// the device tick for it is skipped, the one after it plays.
+	device <- struct{}{}
+	select {
+	case frame := <-ordered:
+		t.Fatalf("device tick after a fallback released %+v, want it skipped", frame)
+	case <-time.After(playoutDeviceTimeout / 3):
+	}
+	device <- struct{}{}
+	select {
+	case frame := <-ordered:
+		if !frame.PlayoutTick {
+			t.Fatalf("device tick released %+v, want a PlayoutTick marker", frame)
+		}
+	case <-time.After(playoutDeviceTimeout / 2):
+		t.Fatal("device did not take the clock back")
+	}
 
 	cancel()
 	if err := <-done; err != context.Canceled {
@@ -208,4 +225,50 @@ func TestPCMMixerLimiterResetsWhenIdle(t *testing.T) {
 	if frame, ok := mixer.Mix(); !ok || frame.Samples[0] != 1000 {
 		t.Fatalf("Mix() after idle = %v %v, want [1000] at full gain", frame.Samples, ok)
 	}
+}
+
+func TestMixLoopFillsTheTickAfterAudioWithSilence(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	state := NewState(9, "alice")
+	decoded := make(chan audio.MediaPCMFrame)
+	mixed := make(chan audio.PCMFrame, 4)
+	go func() { _ = MixLoopWithState(ctx, decoded, mixed, time.Hour, state) }()
+
+	send := func(frame audio.MediaPCMFrame) {
+		t.Helper()
+		select {
+		case decoded <- frame:
+		case <-time.After(time.Second):
+			t.Fatal("mixer did not take a frame")
+		}
+	}
+	receive := func(want []int16) {
+		t.Helper()
+		select {
+		case frame := <-mixed:
+			if !reflect.DeepEqual(frame.Samples, want) {
+				t.Fatalf("mixed samples = %v, want %v", frame.Samples, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("tick did not produce a mixed frame")
+		}
+	}
+
+	send(audio.MediaPCMFrame{SenderID: 1, Samples: []int16{100, 100}})
+	send(audio.MediaPCMFrame{PlayoutTick: true})
+	receive([]int16{100, 100})
+	// The first empty tick keeps the output timing with a silent frame.
+	send(audio.MediaPCMFrame{PlayoutTick: true})
+	receive([]int16{0, 0})
+	// Later empty ticks send nothing: the output drains between talkspurts.
+	send(audio.MediaPCMFrame{PlayoutTick: true})
+	select {
+	case frame := <-mixed:
+		t.Fatalf("second empty tick mixed %v", frame.Samples)
+	case <-time.After(50 * time.Millisecond):
+	}
+	send(audio.MediaPCMFrame{SenderID: 1, Samples: []int16{7, 7}})
+	send(audio.MediaPCMFrame{PlayoutTick: true})
+	receive([]int16{7, 7})
 }

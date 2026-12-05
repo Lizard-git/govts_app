@@ -323,6 +323,18 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 			}
 		}
 	}
+	// clocked is set by the first PlayoutTick marker. From then on the jitter
+	// loop's playout ticks drive mixing and the local ticker is ignored: a
+	// tick mixes only after all of its frames arrived, so a voice decoded a
+	// moment late no longer misses its tick and leaves a 20 ms hole.
+	clocked := false
+	// previous describes the frame the last tick sent; zero Samples after a
+	// silent tick.
+	var previous struct {
+		epoch    uint64
+		samples  int
+		duration time.Duration
+	}
 	// One mixed frame per tick. A cue longer than 20 ms spreads across later
 	// ticks and stays on the same clock as voice.
 	mixOnce := func() error {
@@ -363,19 +375,27 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 		}
 		frame, ok := mixer.Mix()
 		if !ok {
-			return nil
+			// A clocked tick that ends the audio still sends one frame, of
+			// silence: the output queue keeps its timing instead of joining
+			// the frames around the gap, and the device fades into it.
+			if !clocked || previous.samples == 0 {
+				return nil
+			}
+			silence := audio.PCMFrame{
+				PlaybackEpoch: previous.epoch,
+				Samples:       make([]int16, previous.samples),
+				Duration:      previous.duration,
+			}
+			previous.samples = 0
+			return sendMixedFrame(ctx, mixedCh, silence)
 		}
+		previous.epoch, previous.samples, previous.duration = frame.PlaybackEpoch, len(frame.Samples), frame.Duration
 		if activePCM(frame.Samples) {
 			lastAudible = time.Now()
 		}
 		return sendMixedFrame(ctx, mixedCh, frame)
 	}
 
-	// clocked is set by the first PlayoutTick marker. From then on the jitter
-	// loop's playout ticks drive mixing and the local ticker is ignored: a
-	// tick mixes only after all of its frames arrived, so a voice decoded a
-	// moment late no longer misses its tick and leaves a 20 ms hole.
-	clocked := false
 	for {
 		select {
 		case <-ctx.Done():

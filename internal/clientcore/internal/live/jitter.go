@@ -329,6 +329,15 @@ func (b *streamJitterBuffers) Prune(state *State) {
 // stalled. Ticks from the device take over again as soon as they return.
 const playoutDeviceTimeout = 3 * frameDuration
 
+// playoutFallbackDebtMax bounds how many fallback ticks later device ticks
+// repay. A fallback tick released a frame for an interval the device has not
+// reported yet: the loop was busy while device ticks queued up, or the device
+// period is longer than the watchdog. The device tick for that interval is
+// skipped so the interval is not played twice. The cap keeps a long outage
+// from muting a newly opened device: its first ticks are for audio of its own,
+// and at most 40 ms of it is skipped.
+const playoutFallbackDebtMax = 2
+
 // playoutClock maps wall time to playout time. Driven by the device, playout
 // time advances one frame per device tick, so jitter deadlines are kept on
 // the sound card's clock: a device a little faster or slower than the system
@@ -417,6 +426,8 @@ func JitterLoopWithClock(
 		fallback.Reset(playoutDeviceTimeout)
 	}
 	defer fallback.Stop()
+	// debt counts fallback ticks that device ticks have not repaid yet.
+	debt := 0
 	tick := func() error {
 		now := clock.advance(time.Now())
 		buffers.Prune(state)
@@ -441,11 +452,18 @@ func JitterLoopWithClock(
 				}
 			}
 			fallback.Reset(playoutDeviceTimeout)
+			if debt > 0 {
+				debt--
+				continue
+			}
 			if err := tick(); err != nil {
 				return err
 			}
 		case <-fallback.C:
 			fallback.Reset(frameDuration)
+			if deviceTicks != nil {
+				debt = min(debt+1, playoutFallbackDebtMax)
+			}
 			if err := tick(); err != nil {
 				return err
 			}
