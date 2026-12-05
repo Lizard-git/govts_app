@@ -148,28 +148,45 @@ func TestPlaybackBufferSmoothsSilentFrame(t *testing.T) {
 	}
 }
 
-func TestPlaybackCallbackTicksOnlyWhileClocking(t *testing.T) {
-	ticks := make(chan struct{}, playoutTickBuffer)
-	clock := &atomic.Bool{}
-	callback := playbackCallback(&playbackBuffer{limit: 40, frame: 4}, &atomic.Int64{}, clock, ticks)
-	callback(make([]byte, 8), nil, 0)
-	if len(ticks) != 0 {
-		t.Fatalf("player without the clock sent %d ticks", len(ticks))
+func TestPlayoutTicksCountOnlyTheCurrentDevice(t *testing.T) {
+	ticks := newPlayoutTicks()
+	ticks.handOver(1)
+	device := func(id uint64) func(output, _ []byte, _ uint32) {
+		return playbackCallback(&playbackBuffer{limit: 40, frame: 4}, &atomic.Int64{}, ticks, id)
 	}
-	clock.Store(true)
-	callback(make([]byte, 8), nil, 0)
-	if len(ticks) != 2 {
-		t.Fatalf("clocking player sent %d ticks, want 2", len(ticks))
+	old, next := device(1), device(2)
+	take := func(wantFrames int, wantDevice uint64) {
+		t.Helper()
+		if frames, id := ticks.take(); frames != wantFrames || id != wantDevice {
+			t.Fatalf("take() = %d frames of device %d, want %d of device %d", frames, id, wantFrames, wantDevice)
+		}
 	}
+
+	// A device opened for a switch counts nothing until it is handed over.
+	next(make([]byte, 8), nil, 0)
+	take(0, 1)
+	old(make([]byte, 8), nil, 0)
+	take(2, 1)
+	// The hand-over drops what the old device counted, and its callback,
+	// still running until it is closed, counts nothing any more.
+	old(make([]byte, 8), nil, 0)
+	ticks.handOver(2)
+	old(make([]byte, 8), nil, 0)
+	take(0, 2)
+	next(make([]byte, 8), nil, 0)
+	take(2, 2)
 }
 
-func TestSwitchablePlayerDrainsStaleTicks(t *testing.T) {
-	p := &SwitchablePlayer{ticks: make(chan struct{}, playoutTickBuffer)}
-	for range 3 {
-		p.ticks <- struct{}{}
+func TestPlayoutTicksNeverDropFrames(t *testing.T) {
+	ticks := newPlayoutTicks()
+	ticks.handOver(1)
+	for range 100 {
+		ticks.add(1, 1)
 	}
-	p.drainTicks()
-	if len(p.ticks) != 0 {
-		t.Fatalf("%d ticks of the replaced device left", len(p.ticks))
+	if len(ticks.ready) != 1 {
+		t.Fatalf("ready holds %d signals, want 1", len(ticks.ready))
+	}
+	if frames, _ := ticks.take(); frames != 100 {
+		t.Fatalf("take() = %d frames, want all 100", frames)
 	}
 }

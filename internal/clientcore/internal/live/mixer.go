@@ -65,6 +65,11 @@ func cueWakeFrames(epoch uint64) []audio.MediaPCMFrame {
 // period and modulates the voices. With 4–8 overlapping loud voices this
 // leaves 5–17 dB less energy at frequencies absent from the input than the
 // old clamp did.
+// mixSilenceFill is how many empty clocked ticks after audio are sent as
+// silent frames: 100 ms, the most the output queue holds, so a pause the queue
+// still spans keeps its length.
+const mixSilenceFill = 5
+
 const (
 	mixLimitThreshold  = 29491
 	mixLimitHold       = 50 * time.Millisecond
@@ -328,12 +333,13 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 	// tick mixes only after all of its frames arrived, so a voice decoded a
 	// moment late no longer misses its tick and leaves a 20 ms hole.
 	clocked := false
-	// previous describes the frame the last tick sent; zero Samples after a
-	// silent tick.
+	// previous describes the last frame with audio; gap counts the silent
+	// frames sent after it.
 	var previous struct {
 		epoch    uint64
 		samples  int
 		duration time.Duration
+		gap      int
 	}
 	// One mixed frame per tick. A cue longer than 20 ms spreads across later
 	// ticks and stays on the same clock as voice.
@@ -375,10 +381,12 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 		}
 		frame, ok := mixer.Mix()
 		if !ok {
-			// A clocked tick that ends the audio still sends one frame, of
-			// silence: the output queue keeps its timing instead of joining
-			// the frames around the gap, and the device fades into it.
-			if !clocked || previous.samples == 0 {
+			// Empty clocked ticks right after audio still send frames, of
+			// silence: the output queue keeps the length of a pause instead of
+			// joining the frames around it, also when ticks come in a batch
+			// and the queue holds more than one frame, and the device fades
+			// into it. After mixSilenceFill frames the output drains.
+			if !clocked || previous.samples == 0 || previous.gap >= mixSilenceFill {
 				return nil
 			}
 			silence := audio.PCMFrame{
@@ -386,10 +394,10 @@ func MixLoopWithState(ctx context.Context, decodedCh <-chan audio.MediaPCMFrame,
 				Samples:       make([]int16, previous.samples),
 				Duration:      previous.duration,
 			}
-			previous.samples = 0
+			previous.gap++
 			return sendMixedFrame(ctx, mixedCh, silence)
 		}
-		previous.epoch, previous.samples, previous.duration = frame.PlaybackEpoch, len(frame.Samples), frame.Duration
+		previous.epoch, previous.samples, previous.duration, previous.gap = frame.PlaybackEpoch, len(frame.Samples), frame.Duration, 0
 		if activePCM(frame.Samples) {
 			lastAudible = time.Now()
 		}

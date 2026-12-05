@@ -83,13 +83,16 @@ type PlaybackStats interface {
 }
 
 // PlayoutClock is implemented by players whose output device pulls audio on
-// its own clock. The channel receives one value each time the device has
-// consumed one codec frame, silence included, so the receive pipeline can
-// produce exactly one mixed frame per frame played instead of following a
-// separate timer that drifts against the sound card. Sends never block; a
-// value is dropped when nobody keeps up.
+// its own clock, so the receive pipeline can produce exactly one mixed frame
+// per frame played instead of following a separate timer that drifts against
+// the sound card. PlayoutReady receives a value (never blocking the device)
+// when frames were consumed; TakePlayoutTicks returns how many whole codec
+// frames the device consumed since the last call, silence included, and the
+// id of the device that consumed them. Frames are counted, never dropped, and
+// the id changes whenever another device takes over.
 type PlayoutClock interface {
-	PlayoutTicks() <-chan struct{}
+	PlayoutReady() <-chan struct{}
+	TakePlayoutTicks() (frames int, device uint64)
 }
 
 type Encoder interface {

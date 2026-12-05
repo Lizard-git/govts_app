@@ -28,11 +28,10 @@ type MalgoPlayer struct {
 
 	// lastCallback is the UnixNano of the device's last data pull.
 	lastCallback *atomic.Int64
-	// ticks receives one value per codec frame the device consumed.
-	ticks chan struct{}
-	// clocking gates the ticks: during a device switch only the player that
-	// will play the next frames paces the pipeline, never both.
-	clocking *atomic.Bool
+	// ticks counts the codec frames this device consumed while it is the
+	// current device of ticks; id identifies it there.
+	ticks *playoutTicks
+	id    uint64
 }
 
 // playbackOverflowLogInterval keeps a steady clock drift to one line per window.
@@ -49,18 +48,16 @@ const (
 	playbackFadeTenthMS  = 25
 )
 
-// playoutTickBuffer holds device ticks the pipeline has not taken yet. A
-// device that reads several frames per period sends that many at once.
-const playoutTickBuffer = 8
-
 func NewMalgoPlayer(config audio.CodecConfig, deviceID string) (*MalgoPlayer, error) {
-	return newMalgoPlayer(config, deviceID, make(chan struct{}, playoutTickBuffer), true)
+	ticks := newPlayoutTicks()
+	ticks.handOver(1)
+	return newMalgoPlayer(config, deviceID, ticks, 1)
 }
 
-// newMalgoPlayer opens a player that sends its device ticks to ticks, which a
-// SwitchablePlayer keeps across device changes. A player opened without
-// clocking stays silent on ticks until setClocking hands it the clock.
-func newMalgoPlayer(config audio.CodecConfig, deviceID string, ticks chan struct{}, clocking bool) (*MalgoPlayer, error) {
+// newMalgoPlayer opens a player that counts its device's frames in ticks,
+// which a SwitchablePlayer keeps across device changes. The frames count only
+// while id is the current device of ticks (playoutTicks.handOver).
+func newMalgoPlayer(config audio.CodecConfig, deviceID string, ticks *playoutTicks, id uint64) (*MalgoPlayer, error) {
 	frameBytes := config.SamplesPerFrame * config.Channels * 2
 	buffer := &playbackBuffer{
 		limit:   frameBytes * playbackLimitFrames,
@@ -71,43 +68,32 @@ func newMalgoPlayer(config audio.CodecConfig, deviceID string, ticks chan struct
 		starved: true,
 	}
 	lastCallback := &atomic.Int64{}
-	clock := &atomic.Bool{}
-	clock.Store(clocking)
-	callbacks := malgo.DeviceCallbacks{Data: playbackCallback(buffer, lastCallback, clock, ticks)}
+	callbacks := malgo.DeviceCallbacks{Data: playbackCallback(buffer, lastCallback, ticks, id)}
 	context, device, _, err := openMalgoStream(malgo.Playback, config, deviceID, callbacks)
 	if err != nil {
 		return nil, err
 	}
-	return &MalgoPlayer{context: context, device: device, buffer: buffer, bytesPerMS: config.SampleRate * config.Channels * 2 / 1000, lastCallback: lastCallback, ticks: ticks, clocking: clock}, nil
+	return &MalgoPlayer{context: context, device: device, buffer: buffer, bytesPerMS: config.SampleRate * config.Channels * 2 / 1000, lastCallback: lastCallback, ticks: ticks, id: id}, nil
 }
 
-// playbackCallback fills the device output and, while clock is set, sends one
-// tick per codec frame the device consumed. A full ticks channel drops the
-// tick rather than block the audio thread.
-func playbackCallback(buffer *playbackBuffer, lastCallback *atomic.Int64, clock *atomic.Bool, ticks chan<- struct{}) func(output, _ []byte, _ uint32) {
+// playbackCallback fills the device output and counts the codec frames the
+// device consumed as device id.
+func playbackCallback(buffer *playbackBuffer, lastCallback *atomic.Int64, ticks *playoutTicks, id uint64) func(output, _ []byte, _ uint32) {
 	return func(output, _ []byte, _ uint32) {
 		consumed := buffer.read(output)
 		lastCallback.Store(time.Now().UnixNano())
-		if !clock.Load() {
-			return
-		}
-		for range consumed {
-			select {
-			case ticks <- struct{}{}:
-			default:
-			}
-		}
+		ticks.add(id, consumed)
 	}
 }
 
-// PlayoutTicks implements audio.PlayoutClock.
-func (p *MalgoPlayer) PlayoutTicks() <-chan struct{} {
-	return p.ticks
+// PlayoutReady implements audio.PlayoutClock.
+func (p *MalgoPlayer) PlayoutReady() <-chan struct{} {
+	return p.ticks.ready
 }
 
-// setClocking starts or stops this player's device ticks.
-func (p *MalgoPlayer) setClocking(value bool) {
-	p.clocking.Store(value)
+// TakePlayoutTicks implements audio.PlayoutClock.
+func (p *MalgoPlayer) TakePlayoutTicks() (int, uint64) {
+	return p.ticks.take()
 }
 
 func (p *MalgoPlayer) PlaybackStats() (time.Duration, time.Duration) {
@@ -176,7 +162,6 @@ func (p *MalgoPlayer) Close() error {
 		return nil
 	}
 	p.closed = true
-	p.clocking.Store(false)
 	p.buffer.clear()
 	var stopErr, contextErr error
 	if p.device != nil {

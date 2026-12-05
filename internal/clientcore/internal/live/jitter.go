@@ -329,14 +329,21 @@ func (b *streamJitterBuffers) Prune(state *State) {
 // stalled. Ticks from the device take over again as soon as they return.
 const playoutDeviceTimeout = 3 * frameDuration
 
-// playoutFallbackDebtMax bounds how many fallback ticks later device ticks
+// playoutFallbackDebtMax bounds how many fallback ticks later device frames
 // repay. A fallback tick released a frame for an interval the device has not
-// reported yet: the loop was busy while device ticks queued up, or the device
-// period is longer than the watchdog. The device tick for that interval is
-// skipped so the interval is not played twice. The cap keeps a long outage
-// from muting a newly opened device: its first ticks are for audio of its own,
-// and at most 40 ms of it is skipped.
+// reported yet: the loop was busy while the device counted frames, or the
+// device period is longer than the watchdog. The device frame for that
+// interval is skipped so the interval is not played twice. The debt is owed
+// only by the device that was current when it arose: a newly opened device
+// starts with an empty queue and none of the fallback frames, so its frames
+// all play.
 const playoutFallbackDebtMax = 2
+
+// playoutCatchUpMax bounds how many ticks one batch of device frames runs. A
+// loop that fell further behind (a stall, a busy machine) moves the playout
+// clock over the rest without releasing frames for it: the output queue holds
+// at most 100 ms, so more frames would only be cut by its overflow.
+const playoutCatchUpMax = 5
 
 // playoutClock maps wall time to playout time. Driven by the device, playout
 // time advances one frame per device tick, so jitter deadlines are kept on
@@ -366,6 +373,15 @@ func (c *playoutClock) advance(wall time.Time) time.Time {
 	return c.base
 }
 
+// skip moves playout time over frames the device played that the loop did
+// not tick for.
+func (c *playoutClock) skip(frames int, wall time.Time) {
+	if c.device {
+		c.base = c.base.Add(time.Duration(frames) * frameDuration)
+		c.wall = wall
+	}
+}
+
 func (c *playoutClock) at(wall time.Time) time.Time {
 	if !c.device {
 		return wall
@@ -388,15 +404,17 @@ func JitterLoop(
 
 // JitterLoopWithClock releases each stream's due frame once per playout tick
 // and then sends a PlayoutTick marker, so the mixer mixes exactly once per
-// tick and always after every frame of it. deviceTicks (audio.PlayoutClock)
-// paces the ticks by the output device; nil or a silent device falls back to
-// a 20 ms timer.
+// tick and always after every frame of it. device paces the ticks by the
+// output device, one per frame it played; nil or a silent device falls back
+// to a 20 ms timer. The timer keeps absolute deadlines, so the delay of each
+// wake-up does not add up and the ticks keep pace with the 20 ms frames the
+// senders produce.
 func JitterLoopWithClock(
 	ctx context.Context,
 	mediaCh <-chan audio.MediaFrame,
 	orderedCh chan<- audio.MediaFrame,
 	depth int,
-	deviceTicks <-chan struct{},
+	device audio.PlayoutClock,
 	states ...*State,
 ) error {
 	defer close(orderedCh)
@@ -418,15 +436,35 @@ func JitterLoopWithClock(
 			endpoint.Frame(sequence, 1, late)
 		}
 	}
-	clock := newPlayoutClock(time.Now(), deviceTicks != nil)
+	var deviceReady <-chan struct{}
+	// source is the device the debt is owed by, known from its first frames.
+	var source uint64
+	sourceKnown := false
+	if device != nil {
+		deviceReady = device.PlayoutReady()
+	}
+	clock := newPlayoutClock(time.Now(), device != nil)
 	// Without a device the timer ticks every frame; with one it is the
 	// watchdog that takes over while the device is silent.
-	fallback := time.NewTimer(frameDuration)
-	if deviceTicks != nil {
-		fallback.Reset(playoutDeviceTimeout)
-	}
+	fallback := time.NewTimer(time.Hour)
 	defer fallback.Stop()
-	// debt counts fallback ticks that device ticks have not repaid yet.
+	var deadline time.Time
+	arm := func(at time.Time) {
+		if !fallback.Stop() {
+			select {
+			case <-fallback.C:
+			default:
+			}
+		}
+		deadline = at
+		fallback.Reset(max(0, time.Until(at)))
+	}
+	if device != nil {
+		arm(time.Now().Add(playoutDeviceTimeout))
+	} else {
+		arm(time.Now().Add(frameDuration))
+	}
+	// debt counts fallback ticks that device frames have not repaid yet.
 	debt := 0
 	tick := func() error {
 		now := clock.advance(time.Now())
@@ -444,24 +482,38 @@ func JitterLoopWithClock(
 			return ctx.Err()
 		case <-changes:
 			buffers.Prune(state)
-		case <-deviceTicks:
-			if !fallback.Stop() {
-				select {
-				case <-fallback.C:
-				default:
-				}
-			}
-			fallback.Reset(playoutDeviceTimeout)
-			if debt > 0 {
-				debt--
+		case <-deviceReady:
+			frames, id := device.TakePlayoutTicks()
+			if frames == 0 {
 				continue
 			}
-			if err := tick(); err != nil {
-				return err
+			arm(time.Now().Add(playoutDeviceTimeout))
+			if !sourceKnown {
+				source, sourceKnown = id, true
+			} else if id != source {
+				source, debt = id, 0
+			}
+			repaid := min(debt, frames)
+			debt -= repaid
+			frames -= repaid
+			if behind := frames - playoutCatchUpMax; behind > 0 {
+				clock.skip(behind, time.Now())
+				frames = playoutCatchUpMax
+			}
+			for range frames {
+				if err := tick(); err != nil {
+					return err
+				}
 			}
 		case <-fallback.C:
-			fallback.Reset(frameDuration)
-			if deviceTicks != nil {
+			// The next deadline follows the last one, not the wake-up; a
+			// loop more than the watchdog behind starts over from now.
+			next := deadline.Add(frameDuration)
+			if now := time.Now(); now.Sub(next) > playoutDeviceTimeout {
+				next = now.Add(frameDuration)
+			}
+			arm(next)
+			if device != nil {
 				debt = min(debt+1, playoutFallbackDebtMax)
 			}
 			if err := tick(); err != nil {
