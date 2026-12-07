@@ -70,6 +70,7 @@ paths:
               description: >-
                 Session cookie __Host-sonoryx and, in nickname mode, identity cookie
                 __Host-sonoryx-browser. Both use Path=/, HttpOnly, Secure and SameSite=Lax.
+                The session cookie has no Expires or Max-Age attribute.
           content:
             application/json:
               schema:
@@ -698,7 +699,10 @@ components:
       type: object
       required: [expiresAt, iceServers]
       properties:
-        expiresAt: { type: string, format: date-time }
+        expiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: Null when the web session has no fixed expiration time.
         iceServers:
           type: array
           items:

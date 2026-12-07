@@ -10,7 +10,6 @@
   "serverKey": "REPLACE_WITH_BASE64_ED25519_PUBLIC_KEY",
   "mediaFingerprint": "",
   "serverPasswordEnv": "",
-  "sessionTTLSeconds": 3600,
   "reconnectGraceSeconds": 30,
   "maxSessions": 20,
   "iceServers": [],

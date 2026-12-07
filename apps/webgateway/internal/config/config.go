@@ -32,7 +32,7 @@ type Config struct {
 	ServerKey             string             `json:"serverKey"`
 	MediaFingerprint      string             `json:"mediaFingerprint"`
 	ServerPasswordEnv     string             `json:"serverPasswordEnv"`
-	SessionTTLSeconds     int                `json:"sessionTTLSeconds"`
+	SessionTTLSeconds     int                `json:"sessionTTLSeconds,omitempty"` // Deprecated: accepted for existing configurations.
 	ReconnectGraceSeconds int                `json:"reconnectGraceSeconds"`
 	MaxSessions           int                `json:"maxSessions"`
 	ICE                   []webrtc.ICEServer `json:"iceServers"`
@@ -41,7 +41,7 @@ type Config struct {
 
 	Endpoint       string            `json:"-"`
 	Password       string            `json:"-"`
-	SessionTTL     time.Duration     `json:"-"`
+	SessionTTL     time.Duration     `json:"-"` // Deprecated: active sessions have no fixed lifetime.
 	ReconnectGrace time.Duration     `json:"-"`
 	Pin            ed25519.PublicKey `json:"-"`
 }
@@ -52,7 +52,7 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	defer file.Close()
-	c := Config{LoginMode: "invite", Listen: "127.0.0.1:8443", SessionTTLSeconds: 3600, ReconnectGraceSeconds: 30, MaxSessions: 20}
+	c := Config{LoginMode: "invite", Listen: "127.0.0.1:8443", ReconnectGraceSeconds: 30, MaxSessions: 20}
 	if err := decode(file, &c); err != nil {
 		return c, err
 	}
@@ -98,10 +98,9 @@ func Load(path string) (Config, error) {
 		}
 		c.Password = value
 	}
-	if c.SessionTTLSeconds < 60 || c.SessionTTLSeconds > 86400 || c.ReconnectGraceSeconds < 5 || c.ReconnectGraceSeconds > 120 || c.ReconnectGraceSeconds >= c.SessionTTLSeconds || c.MaxSessions < 1 || c.MaxSessions > 100 {
-		return c, fmt.Errorf("invalid session lifetime, reconnect grace or concurrent session limit")
+	if c.ReconnectGraceSeconds < 5 || c.ReconnectGraceSeconds > 120 || c.MaxSessions < 1 || c.MaxSessions > 100 {
+		return c, fmt.Errorf("invalid reconnect grace or concurrent session limit")
 	}
-	c.SessionTTL = time.Duration(c.SessionTTLSeconds) * time.Second
 	c.ReconnectGrace = time.Duration(c.ReconnectGraceSeconds) * time.Second
 	if (c.ICEPortMin == 0) != (c.ICEPortMax == 0) || c.ICEPortMin > c.ICEPortMax {
 		return c, fmt.Errorf("set both icePortMin and icePortMax to a valid UDP range, or leave both zero")
