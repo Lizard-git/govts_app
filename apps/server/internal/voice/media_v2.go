@@ -12,7 +12,7 @@ import (
 	"uniclog.io/sonoryx/internal/voiceflow"
 )
 
-func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr) error {
+func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, timing *voiceTimingSample) error {
 	if err := ValidateSessionAddr(h, packet.SessionID, addr); err != nil {
 		return err
 	}
@@ -22,7 +22,11 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 	}
 	// Transport reception is recorded before mute/epoch policy decisions.
 	h.RecordVoicePacket(packet.SessionID, b.DatagramSequence)
+	waitStarted := timing.begin()
 	h.mu.Lock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	sender := h.sessions[packet.SessionID]
 	if sender == nil {
 		h.mu.Unlock()
@@ -112,10 +116,14 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 		}
 	}
 	h.mu.Unlock()
+	fanoutStarted := timing.begin()
+	if timing != nil {
+		timing.recipients = len(recipients)
+	}
 	var failures []error
 	for _, id := range recipients {
 		covered := make(map[uint32]bool)
-		written, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, groups[0], true, now)
+		written, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, groups[0], true, now, timing)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -128,7 +136,7 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 			if covered[added[i].Sequence] {
 				continue
 			}
-			_, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, []protocol.VoiceBundleFrame{added[i]}, false, now)
+			_, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, []protocol.VoiceBundleFrame{added[i]}, false, now, timing)
 			repairs++
 			if err != nil {
 				failures = append(failures, err)
@@ -136,12 +144,19 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 			}
 		}
 	}
+	if timing != nil {
+		timing.fanout = time.Since(fanoutStarted)
+	}
 
 	return errors.Join(failures...)
 }
 
-func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, created time.Time) ([]uint32, error) {
+func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, created time.Time, timing *voiceTimingSample) ([]uint32, error) {
+	waitStarted := timing.begin()
 	h.mu.RLock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	recipient := h.sessions[id]
 	var control *voiceControlSession
 	if recipient != nil {
@@ -151,9 +166,17 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoc
 	if control == nil {
 		return nil, nil
 	}
+	waitStarted = timing.begin()
 	control.writeMu.Lock()
 	defer control.writeMu.Unlock()
+	if timing != nil {
+		timing.recipientWait += time.Since(waitStarted)
+	}
+	waitStarted = timing.begin()
 	h.mu.Lock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	recipient = h.sessions[id]
 	sender := h.sessions[senderID]
 	if recipient == nil || recipient.voiceControl != control || sender == nil || sender.Muted || recipient.Deafened || sender.SourceEpoch != epoch || sender.ChannelID == 0 || sender.ChannelID != recipient.ChannelID || control.ackReceiverEpoch != recipient.ReceiverEpoch || control.ackSources[senderID] != epoch {
@@ -164,6 +187,9 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoc
 	flow := h.voiceEndpointLocked(recipient, now)
 	if now.Sub(created) > 40*time.Millisecond {
 		flow.QueueDrop(now)
+		if timing != nil {
+			timing.expiredBeforeWrite++
+		}
 		h.mu.Unlock()
 		return nil, nil
 	}
@@ -207,7 +233,13 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoc
 	dest := *cloneSession(recipient)
 	h.mu.Unlock()
 	if err == nil {
-		err = conn.WritePacketBefore(dest.ID, dest.Addr, packet, created.Add(40*time.Millisecond))
+		if timing == nil {
+			err = conn.WritePacketBefore(dest.ID, dest.Addr, packet, created.Add(40*time.Millisecond))
+		} else {
+			var writeTiming udp.PacketWriteTiming
+			err = conn.WritePacketBeforeWithTiming(dest.ID, dest.Addr, packet, created.Add(40*time.Millisecond), &writeTiming)
+			timing.recordWrite(writeTiming, err)
+		}
 		if errors.Is(err, udp.ErrSendExpired) {
 			flow.QueueDrop(time.Now())
 		}

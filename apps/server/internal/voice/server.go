@@ -20,11 +20,15 @@ func HandlePacket(
 	packet protocol.VoicePacket,
 	addr *net.UDPAddr,
 ) error {
+	return handlePacket(conn, hub, cache, packet, addr, nil)
+}
+
+func handlePacket(conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, packet protocol.VoicePacket, addr *net.UDPAddr, timing *voiceTimingSample) error {
 	switch packet.Type {
 	case protocol.PacketVoice, protocol.PacketVoiceBundle:
 		return nil // reserved old wire formats, never forwarded
 	case protocol.PacketVoiceBundleV2:
-		err := HandleVoicePacket(conn, hub, packet, addr)
+		err := handleVoiceV2(conn, hub, packet, addr, timing)
 		if errors.Is(err, ErrSessionNotFound) || errors.Is(err, ErrInvalidSessionAddr) {
 			return nil
 		}
@@ -63,6 +67,10 @@ func ServeUDP(
 	cache *RequestCache,
 	authenticator *Authenticator,
 ) error {
+	return ServeUDPWithTiming(ctx, conn, hub, cache, authenticator, nil)
+}
+
+func ServeUDPWithTiming(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, authenticator *Authenticator, timing *VoiceTiming) error {
 	if authenticator == nil {
 		return errors.New("UDP authenticator is required")
 	}
@@ -110,8 +118,17 @@ func ServeUDP(
 			continue
 		}
 		var handleErr error
+		var sample voiceTimingSample
+		var voiceSample *voiceTimingSample
+		if timing != nil && packet.Type == protocol.PacketVoiceBundleV2 {
+			sample.at = time.Now()
+			voiceSample = &sample
+		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Lock()
+			if voiceSample != nil {
+				sample.policyWait = time.Since(sample.at)
+			}
 		}
 		switch packet.Type {
 		case protocol.PacketHello:
@@ -124,10 +141,17 @@ func ServeUDP(
 		case protocol.PacketAdminRequest:
 			handleErr = authenticator.HandleAdmin(conn, hub, cache, packet, addr)
 		default:
-			handleErr = HandlePacket(conn, hub, cache, packet, addr)
+			started := voiceSample.begin()
+			handleErr = handlePacket(conn, hub, cache, packet, addr, voiceSample)
+			if voiceSample != nil {
+				sample.handle = time.Since(started)
+			}
 		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Unlock()
+		}
+		if voiceSample != nil {
+			timing.record(sample)
 		}
 		if err := handleErr; err != nil {
 			if packet.Type == protocol.PacketVoiceBundleV2 || packet.Type == protocol.PacketVoiceSummary || packet.Type == protocol.PacketVoiceReport {

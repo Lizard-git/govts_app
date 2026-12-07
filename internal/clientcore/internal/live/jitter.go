@@ -190,6 +190,7 @@ type streamJitterBuffers struct {
 	bySender   map[uint64]jitterStream
 	onGap      func(length uint32)
 	onMetric   func(sequence, restored, late uint32)
+	onLate     func(VoiceLateEvent)
 	onProtocol func()
 }
 
@@ -231,6 +232,7 @@ func (b *streamJitterBuffers) PushAt(
 			stream.clock = newDeadlineJitter()
 			stream.clock.onGap = b.onGap
 			stream.clock.onMetric = b.onMetric
+			stream.clock.onLate = b.onLate
 		}
 	}
 	if frame.Voice.Generation != 0 {
@@ -247,8 +249,13 @@ func (b *streamJitterBuffers) PushAt(
 			return nil
 		}
 		originals := frames
-		if b.onMetric != nil && stream.history.Late > lateBefore {
-			b.onMetric(frame.DatagramSequence, 0, uint32(stream.history.Late-lateBefore))
+		if late := uint32(stream.history.Late - lateBefore); late > 0 {
+			if b.onMetric != nil {
+				b.onMetric(frame.DatagramSequence, 0, late)
+			}
+			if b.onLate != nil {
+				b.onLate(VoiceLateEvent{SenderSessionID: frame.SenderID, Reason: VoiceLateHistoryWindow, Frames: late})
+			}
 		}
 		frames = nil
 		for _, f := range added {
@@ -285,10 +292,19 @@ func (b *streamJitterBuffers) Flush() []audio.MediaFrame {
 }
 
 func (b *streamJitterBuffers) TickAt(now time.Time) []audio.MediaFrame {
+	return b.tickAt(now, VoicePlayoutTiming{}, nil)
+}
+
+func (b *streamJitterBuffers) tickAt(now time.Time, timing VoicePlayoutTiming, observe func(VoicePlayoutTiming)) []audio.MediaFrame {
 	var ready []audio.MediaFrame
-	for _, stream := range b.bySender {
+	for sender, stream := range b.bySender {
 		if stream.clock != nil {
-			ready = append(ready, stream.clock.Tick(now)...)
+			if observe != nil && stream.clock.initialized {
+				timing.SenderSessionID = sender
+				ready = append(ready, stream.clock.tickWithTiming(now, timing, observe)...)
+			} else {
+				ready = append(ready, stream.clock.Tick(now)...)
+			}
 			continue
 		}
 		ready = append(ready, stream.buffer.Tick()...)
@@ -420,6 +436,7 @@ func JitterLoopWithClock(
 	defer close(orderedCh)
 	buffers := newStreamJitterBuffers(depth)
 	var state *State
+	var observeTiming func(VoicePlayoutTiming)
 	var changes <-chan struct{}
 	if len(states) > 0 {
 		state = states[0]
@@ -429,6 +446,10 @@ func JitterLoopWithClock(
 	}
 	if len(states) > 0 {
 		buffers.onGap = states[0].RecordVoiceLossBurst
+		buffers.onLate = states[0].OnVoiceLate
+		if device == nil {
+			observeTiming = states[0].OnVoicePlayoutTiming
+		}
 		endpoint := states[0].VoiceEndpoint()
 		buffers.onProtocol = endpoint.ProtocolDrop
 		buffers.onMetric = func(sequence, restored, late uint32) {
@@ -466,11 +487,12 @@ func JitterLoopWithClock(
 	}
 	// debt counts fallback ticks that device frames have not repaid yet.
 	debt := 0
-	tick := func() error {
+	tick := func(scheduled, selected time.Time) error {
 		now := clock.advance(time.Now())
 		buffers.Prune(state)
 		buffers.RemoveInactive(now, DefaultStreamIdleTimeout)
-		if err := sendOrderedFrames(ctx, orderedCh, buffers.TickAt(now)); err != nil {
+		timing := VoicePlayoutTiming{ScheduledAt: scheduled, SelectedAt: selected, TickAt: now}
+		if err := sendOrderedFrames(ctx, orderedCh, buffers.tickAt(now, timing, observeTiming)); err != nil {
 			return err
 		}
 		return sendOrderedFrames(ctx, orderedCh, []audio.MediaFrame{{PlayoutTick: true}})
@@ -501,22 +523,24 @@ func JitterLoopWithClock(
 				frames = playoutCatchUpMax
 			}
 			for range frames {
-				if err := tick(); err != nil {
+				if err := tick(time.Time{}, time.Time{}); err != nil {
 					return err
 				}
 			}
 		case <-fallback.C:
 			// The next deadline follows the last one, not the wake-up; a
 			// loop more than the watchdog behind starts over from now.
-			next := deadline.Add(frameDuration)
-			if now := time.Now(); now.Sub(next) > playoutDeviceTimeout {
-				next = now.Add(frameDuration)
+			scheduled := deadline
+			next := scheduled.Add(frameDuration)
+			selected := time.Now()
+			if selected.Sub(next) > playoutDeviceTimeout {
+				next = selected.Add(frameDuration)
 			}
 			arm(next)
 			if device != nil {
 				debt = min(debt+1, playoutFallbackDebtMax)
 			}
-			if err := tick(); err != nil {
+			if err := tick(scheduled, selected); err != nil {
 				return err
 			}
 		case frame, ok := <-mediaCh:

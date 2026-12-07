@@ -13,7 +13,7 @@ func HandleVoicePacket(
 	packet protocol.VoicePacket,
 	addr *net.UDPAddr,
 ) error {
-	return handleVoiceV2(conn, hub, packet, addr)
+	return handleVoiceV2(conn, hub, packet, addr, nil)
 }
 
 func FindRecipients(hub *Hub, packet protocol.VoicePacket) ([]Session, error) {

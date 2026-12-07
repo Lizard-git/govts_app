@@ -27,6 +27,7 @@ type RunConfig struct {
 	DatabasePath      string
 	VoiceIdentityPath string
 	VoicePort         int
+	VoiceTimingPath   string
 	MediaPort         int
 	MediaMinPort      int
 	MediaMaxPort      int
@@ -67,6 +68,14 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 	}
 	if config.VoicePort < 1 || config.VoicePort > 65535 {
 		return fmt.Errorf("invalid UDP port %d: must be 1..65535", config.VoicePort)
+	}
+	var voiceTiming *voice.VoiceTiming
+	if config.VoiceTimingPath != "" {
+		voiceTiming, err = voice.OpenVoiceTiming(config.VoiceTimingPath)
+		if err != nil {
+			return err
+		}
+		defer func() { runErr = errors.Join(runErr, voiceTiming.Close()) }()
 	}
 	mediaPort := config.MediaPort
 	if mediaPort == -1 {
@@ -276,7 +285,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		configSource,
 		len(hub.ListChannels()),
 	)
-	return withoutCancellation(voice.ServeUDP(ctx, conn, hub, cache, authenticator))
+	return withoutCancellation(voice.ServeUDPWithTiming(ctx, conn, hub, cache, authenticator, voiceTiming))
 }
 
 func withoutCancellation(err error) error {

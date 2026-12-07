@@ -12,20 +12,24 @@ import (
 )
 
 type State struct {
-	voiceFlow          *voiceflow.Endpoint
-	voiceReserve       int
-	mu                 sync.RWMutex
-	syncMu             sync.Mutex
-	syncSerial         uint64
-	syncedGeneration   uint64
-	observedRevision   domain.StateRevision
-	resync             chan struct{}
-	subscribers        map[chan struct{}]struct{}
-	notices            chan string
-	notificationSounds chan NotificationSound
-	announceStreak     announceStreak // Paces spoken phrases. Guarded by mu.
-	speaking           map[uint64]time.Time
-	Audio              *AudioControlState
+	// OnVoiceLate is set before running the session loops. It must return quickly.
+	OnVoiceLate func(VoiceLateEvent)
+	// OnVoicePlayoutTiming is set before running the session loops. It must return quickly.
+	OnVoicePlayoutTiming func(VoicePlayoutTiming)
+	voiceFlow            *voiceflow.Endpoint
+	voiceReserve         int
+	mu                   sync.RWMutex
+	syncMu               sync.Mutex
+	syncSerial           uint64
+	syncedGeneration     uint64
+	observedRevision     domain.StateRevision
+	resync               chan struct{}
+	subscribers          map[chan struct{}]struct{}
+	notices              chan string
+	notificationSounds   chan NotificationSound
+	announceStreak       announceStreak // Paces spoken phrases. Guarded by mu.
+	speaking             map[uint64]time.Time
+	Audio                *AudioControlState
 
 	// memberSubscribers receive MemberEvent values. Guarded by mu.
 	memberSubscribers map[chan MemberEvent]struct{}

@@ -24,11 +24,22 @@ type deadlineJitter struct {
 	prototype                 audio.MediaFrame
 	onGap                     func(uint32)
 	onMetric                  func(sequence, restored, late uint32)
+	onLate                    func(VoiceLateEvent)
 }
 
 func newDeadlineJitter() *deadlineJitter {
 	return &deadlineJitter{pending: make(map[uint32]audio.MediaFrame), target: 40 * time.Millisecond}
 }
+
+func (d *deadlineJitter) recordLate(frame audio.MediaFrame, reason VoiceLateReason) {
+	if d.onMetric != nil {
+		d.onMetric(frame.DatagramSequence, 0, 1)
+	}
+	if d.onLate != nil {
+		d.onLate(VoiceLateEvent{SenderSessionID: frame.SenderID, Reason: reason, Frames: 1})
+	}
+}
+
 func (d *deadlineJitter) due(sequence uint32) time.Time {
 	return d.anchor.Add(time.Duration(int32(sequence-d.anchorSequence)) * frameDuration)
 }
@@ -70,10 +81,16 @@ func (d *deadlineJitter) Push(frames []audio.MediaFrame, now time.Time) {
 		activeStep = 0
 	}
 	for _, frame := range frames {
-		if int32(frame.Sequence-d.next) < 0 || now.After(d.due(frame.Sequence)) {
-			if d.onMetric != nil {
-				d.onMetric(frame.DatagramSequence, 0, 1)
+		due := d.due(frame.Sequence)
+		if int32(frame.Sequence-d.next) < 0 || now.After(due) {
+			reason := VoiceLateArrivalDeadline
+			switch {
+			case int32(frame.Sequence-d.next) < 0:
+				reason = VoiceLateSequenceBehind
+			case !frame.ArrivedAt.IsZero() && !frame.ArrivedAt.After(due):
+				reason = VoiceLateJitterInput
 			}
+			d.recordLate(frame, reason)
 			d.target = min(80*time.Millisecond, d.target+frameDuration)
 			d.goodActive = 0
 			continue
@@ -116,9 +133,7 @@ func (d *deadlineJitter) trimDepth(newest uint32, arrival time.Time) {
 	for sequence, frame := range d.pending {
 		if int32(sequence-d.next) < 0 {
 			delete(d.pending, sequence)
-			if d.onMetric != nil {
-				d.onMetric(frame.DatagramSequence, 0, 1)
-			}
+			d.recordLate(frame, VoiceLateQueueTrim)
 		}
 	}
 }
@@ -137,9 +152,7 @@ func (d *deadlineJitter) Tick(now time.Time) []audio.MediaFrame {
 			if int32(sequence-d.next) < 0 {
 				frame := d.pending[sequence]
 				delete(d.pending, sequence)
-				if d.onMetric != nil {
-					d.onMetric(frame.DatagramSequence, 0, 1)
-				}
+				d.recordLate(frame, VoiceLatePlayoutBehind)
 			}
 		}
 	}
@@ -180,4 +193,21 @@ func (d *deadlineJitter) Tick(now time.Time) []audio.MediaFrame {
 		return nil
 	}
 	return []audio.MediaFrame{frame}
+}
+
+func (d *deadlineJitter) tickWithTiming(now time.Time, timing VoicePlayoutTiming, observe func(VoicePlayoutTiming)) []audio.MediaFrame {
+	timing.FrameDeadline = d.deadline
+	timing.NextSequence = d.next
+	timing.QueuedFrames = len(d.pending)
+	timing.NextFrameArrival = d.pending[d.next].ArrivedAt
+	frames := d.Tick(now)
+	timing.DroppedFrames = timing.QueuedFrames - len(d.pending)
+	if len(frames) != 0 {
+		timing.ReleasedFrame = true
+		if !frames[0].Missing {
+			timing.DroppedFrames--
+		}
+	}
+	observe(timing)
+	return frames
 }

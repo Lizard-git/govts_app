@@ -40,11 +40,18 @@ var (
 
 type Options struct {
 	OnConnectionEnded func()
-	Audio             AudioBackend
-	Logger            *log.Logger
-	IdentityPath      string
-	PinsPath          string
+	// OnVoiceLate receives local receiver diagnostics on the jitter loop.
+	OnVoiceLate func(VoiceLateEvent)
+	// OnVoicePlayoutTiming receives per-source software tick timings on the jitter loop.
+	OnVoicePlayoutTiming func(VoicePlayoutTiming)
+	Audio                AudioBackend
+	Logger               *log.Logger
+	IdentityPath         string
+	PinsPath             string
 }
+
+type VoiceLateEvent = voiceclient.VoiceLateEvent
+type VoicePlayoutTiming = voiceclient.VoicePlayoutTiming
 
 type ConnectOptions struct {
 	Name             string
@@ -89,6 +96,8 @@ type App struct {
 func New(options Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	state := voiceclient.NewState(0, "")
+	state.OnVoiceLate = options.OnVoiceLate
+	state.OnVoicePlayoutTiming = options.OnVoicePlayoutTiming
 	state.SetConnectionStatus(voiceclient.ConnectionDisconnected)
 	if options.Logger == nil {
 		options.Logger = log.New(io.Discard, "", 0)

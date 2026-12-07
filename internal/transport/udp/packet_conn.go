@@ -257,6 +257,23 @@ func (c *ServerPacketConn) WritePacket(
 	return c.WritePacketBefore(recipientID, addr, packet, time.Time{})
 }
 func (c *ServerPacketConn) WritePacketBefore(recipientID uint64, addr *net.UDPAddr, packet protocol.VoicePacket, notAfter time.Time) error {
+	return c.WritePacketBeforeWithTiming(recipientID, addr, packet, notAfter, nil)
+}
+
+// PacketWriteTiming separates waiting, packet preparation and the socket call.
+type PacketWriteTiming struct {
+	GateWait, SetDeadline, CodecWait, Encode, SocketWrite time.Duration
+	SocketAttempted                                       bool
+}
+
+func (t *PacketWriteTiming) begin() time.Time {
+	if t != nil {
+		return time.Now()
+	}
+	return time.Time{}
+}
+
+func (c *ServerPacketConn) WritePacketBeforeWithTiming(recipientID uint64, addr *net.UDPAddr, packet protocol.VoicePacket, notAfter time.Time, timing *PacketWriteTiming) error {
 	if addr == nil {
 		return errors.New("recipient UDP address is required")
 	}
@@ -265,10 +282,10 @@ func (c *ServerPacketConn) WritePacketBefore(recipientID uint64, addr *net.UDPAd
 		KeyOwnerID: recipientID,
 		Endpoint:   addr.AddrPort(),
 	}
-	return c.packetConn.write(ctx, packet, func(data []byte) error {
+	return c.packetConn.writeWithTiming(ctx, packet, func(data []byte) error {
 		_, err := c.packetConn.conn.WriteToUDP(data, addr)
 		return err
-	}, notAfter)
+	}, notAfter, timing)
 }
 
 func (c *ServerPacketConn) SetReadDeadline(deadline time.Time) error {
@@ -311,7 +328,16 @@ func (c *packetConn) write(
 	if len(deadlines) > 0 {
 		notAfter = deadlines[0]
 	}
-	if !c.writeMu.LockBefore(notAfter) {
+	return c.writeWithTiming(ctx, packet, write, notAfter, nil)
+}
+
+func (c *packetConn) writeWithTiming(ctx protocol.DatagramContext, packet protocol.VoicePacket, write func([]byte) error, notAfter time.Time, timing *PacketWriteTiming) error {
+	started := timing.begin()
+	locked := c.writeMu.LockBefore(notAfter)
+	if timing != nil {
+		timing.GateWait = time.Since(started)
+	}
+	if !locked {
 		return ErrSendExpired
 	}
 	defer c.writeMu.Unlock()
@@ -322,11 +348,16 @@ func (c *packetConn) write(
 	if !notAfter.IsZero() && notAfter.Before(deadline) {
 		deadline = notAfter
 	}
-	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+	started = timing.begin()
+	err := c.conn.SetWriteDeadline(deadline)
+	if timing != nil {
+		timing.SetDeadline = time.Since(started)
+	}
+	if err != nil {
 		return err
 	}
 
-	data, err := c.encode(ctx, packet)
+	data, err := c.encode(ctx, packet, timing)
 	if err != nil {
 		return err
 	}
@@ -341,7 +372,12 @@ func (c *packetConn) write(
 	if !notAfter.IsZero() && time.Now().After(notAfter) {
 		return ErrSendExpired
 	}
+	started = timing.begin()
 	err = write(data)
+	if timing != nil {
+		timing.SocketAttempted = true
+		timing.SocketWrite = time.Since(started)
+	}
 	if err != nil && !notAfter.IsZero() && !time.Now().Before(notAfter) {
 		return errors.Join(ErrSendExpired, err)
 	}
@@ -351,10 +387,19 @@ func (c *packetConn) write(
 func (c *packetConn) encode(
 	ctx protocol.DatagramContext,
 	packet protocol.VoicePacket,
+	timing *PacketWriteTiming,
 ) ([]byte, error) {
+	started := timing.begin()
 	c.codecMu.Lock()
 	defer c.codecMu.Unlock()
-	return c.codec.Encode(ctx, packet)
+	if timing == nil {
+		return c.codec.Encode(ctx, packet)
+	}
+	timing.CodecWait = time.Since(started)
+	started = time.Now()
+	data, err := c.codec.Encode(ctx, packet)
+	timing.Encode = time.Since(started)
+	return data, err
 }
 
 func (c *packetConn) decode(
