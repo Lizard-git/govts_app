@@ -380,13 +380,16 @@ func (h *Hub) AckVoiceState(id, revision uint64) bool {
 func (h *Hub) VoiceRelayReady(recipientID, senderID uint64, sourceEpoch, receiverEpoch uint32) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	recipient, sender := h.sessions[recipientID], h.sessions[senderID]
-	if sourceEpoch == 0 || receiverEpoch == 0 || recipient == nil || sender == nil || recipientID == senderID || recipient.Deafened || sender.Muted ||
+	return voiceRelayReady(h.sessions[recipientID], h.sessions[senderID], sourceEpoch, receiverEpoch)
+}
+
+func voiceRelayReady(recipient, sender *Session, sourceEpoch, receiverEpoch uint32) bool {
+	if sourceEpoch == 0 || receiverEpoch == 0 || recipient == nil || sender == nil || recipient.ID == sender.ID || recipient.Deafened || sender.Muted ||
 		recipient.ChannelID == 0 || recipient.ChannelID != sender.ChannelID || sender.SourceEpoch != sourceEpoch || recipient.ReceiverEpoch != receiverEpoch {
 		return false
 	}
 	control := recipient.voiceControl
-	return control != nil && control.ackReceiverEpoch == receiverEpoch && control.ackSources[senderID] == sourceEpoch
+	return control != nil && control.ackReceiverEpoch == receiverEpoch && control.ackSources[sender.ID] == sourceEpoch
 }
 
 // AllocateVoiceDatagram does not write the socket. The runtime must serialize

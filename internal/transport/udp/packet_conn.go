@@ -257,7 +257,7 @@ func (c *ServerPacketConn) WritePacket(
 	return c.WritePacketBefore(recipientID, addr, packet, time.Time{})
 }
 func (c *ServerPacketConn) WritePacketBefore(recipientID uint64, addr *net.UDPAddr, packet protocol.VoicePacket, notAfter time.Time) error {
-	return c.WritePacketBeforeWithTiming(recipientID, addr, packet, notAfter, nil)
+	return c.WritePacketBeforeIf(recipientID, addr, packet, notAfter, nil, nil)
 }
 
 // PacketWriteTiming separates waiting, packet preparation and the socket call.
@@ -266,6 +266,9 @@ type PacketWriteTiming struct {
 	SocketAttempted                                       bool
 }
 
+// ErrSendSkipped indicates that a send predicate rejected the datagram.
+var ErrSendSkipped = errors.New("UDP send skipped")
+
 func (t *PacketWriteTiming) begin() time.Time {
 	if t != nil {
 		return time.Now()
@@ -273,7 +276,9 @@ func (t *PacketWriteTiming) begin() time.Time {
 	return time.Time{}
 }
 
-func (c *ServerPacketConn) WritePacketBeforeWithTiming(recipientID uint64, addr *net.UDPAddr, packet protocol.VoicePacket, notAfter time.Time, timing *PacketWriteTiming) error {
+// WritePacketBeforeIf checks allow under the socket write gate, immediately
+// before the socket call. The predicate must not write to the socket.
+func (c *ServerPacketConn) WritePacketBeforeIf(recipientID uint64, addr *net.UDPAddr, packet protocol.VoicePacket, notAfter time.Time, timing *PacketWriteTiming, allow func() bool) error {
 	if addr == nil {
 		return errors.New("recipient UDP address is required")
 	}
@@ -285,7 +290,7 @@ func (c *ServerPacketConn) WritePacketBeforeWithTiming(recipientID uint64, addr 
 	return c.packetConn.writeWithTiming(ctx, packet, func(data []byte) error {
 		_, err := c.packetConn.conn.WriteToUDP(data, addr)
 		return err
-	}, notAfter, timing)
+	}, notAfter, timing, allow)
 }
 
 func (c *ServerPacketConn) SetReadDeadline(deadline time.Time) error {
@@ -328,10 +333,10 @@ func (c *packetConn) write(
 	if len(deadlines) > 0 {
 		notAfter = deadlines[0]
 	}
-	return c.writeWithTiming(ctx, packet, write, notAfter, nil)
+	return c.writeWithTiming(ctx, packet, write, notAfter, nil, nil)
 }
 
-func (c *packetConn) writeWithTiming(ctx protocol.DatagramContext, packet protocol.VoicePacket, write func([]byte) error, notAfter time.Time, timing *PacketWriteTiming) error {
+func (c *packetConn) writeWithTiming(ctx protocol.DatagramContext, packet protocol.VoicePacket, write func([]byte) error, notAfter time.Time, timing *PacketWriteTiming, allow func() bool) error {
 	started := timing.begin()
 	locked := c.writeMu.LockBefore(notAfter)
 	if timing != nil {
@@ -368,6 +373,9 @@ func (c *packetConn) writeWithTiming(ctx protocol.DatagramContext, packet protoc
 			len(data),
 			protocol.MaxWireDatagramSize,
 		)
+	}
+	if allow != nil && !allow() {
+		return ErrSendSkipped
 	}
 	if !notAfter.IsZero() && time.Now().After(notAfter) {
 		return ErrSendExpired

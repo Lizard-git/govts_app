@@ -78,9 +78,12 @@ func OpenVoiceTiming(path string) (*VoiceTiming, error) {
 	return t, nil
 }
 
-func (t *VoiceTiming) record(sample voiceTimingSample) {
+func (t *VoiceTiming) recordSample(sample *voiceTimingSample) {
+	if t == nil || sample == nil {
+		return
+	}
 	select {
-	case t.rows <- sample:
+	case t.rows <- *sample:
 	default:
 		t.dropped.Add(1)
 	}

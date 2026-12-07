@@ -32,6 +32,7 @@ func newDeadlineJitter() *deadlineJitter {
 }
 
 func (d *deadlineJitter) recordLate(frame audio.MediaFrame, reason VoiceLateReason) {
+	audio.RecordJitterDrop(frame.SenderID, frame.Sequence, string(reason), frame.Redundant)
 	if d.onMetric != nil {
 		d.onMetric(frame.DatagramSequence, 0, 1)
 	}
@@ -99,6 +100,7 @@ func (d *deadlineJitter) Push(frames []audio.MediaFrame, now time.Time) {
 			continue
 		}
 		if len(d.pending) >= 128 {
+			audio.RecordJitterDrop(frame.SenderID, frame.Sequence, "buffer_full", frame.Redundant)
 			continue
 		}
 		d.pending[frame.Sequence] = frame
@@ -183,6 +185,7 @@ func (d *deadlineJitter) Tick(now time.Time) []audio.MediaFrame {
 		d.concealed++
 		frame = d.prototype
 		frame.Sequence = d.next
+		audio.RecordJitterMissing(frame.SenderID, frame.Sequence, d.concealed <= maxConcealedFrames)
 		frame.Data = nil
 		frame.Missing = true
 		frame.Redundant = false

@@ -60,9 +60,19 @@ func (b *playbackBuffer) Read(dst []byte) (int, error) {
 // read fills dst for the device and reports how many whole codec frames the
 // device has consumed with it.
 func (b *playbackBuffer) read(dst []byte) int {
+	ticks, _ := b.readWithUnderrun(dst, false)
+	return ticks
+}
+
+// Only report the first short device read after active audio. An empty buffer
+// at startup, after clear (deafen), or after intentional silence is expected.
+func (b *playbackBuffer) readWithUnderrun(dst []byte, report bool) (ticks, missing int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := copy(dst, b.data)
+	if report && n < len(dst) && !b.starved && !b.silent {
+		missing = len(dst) - n
+	}
 	clear(dst[n:])
 	b.data = b.data[n:]
 	if b.fade > 0 && n < len(dst) {
@@ -78,13 +88,13 @@ func (b *playbackBuffer) read(dst []byte) int {
 		b.played = append(b.played[:0], b.lastSample(dst[:n])...)
 	}
 	if b.frame <= 0 {
-		return 0
+		return 0, missing
 	}
 	b.period = max(b.period, len(dst))
 	b.consumed += len(dst)
-	ticks := b.consumed / b.frame
+	ticks = b.consumed / b.frame
 	b.consumed %= b.frame
-	return ticks
+	return ticks, missing
 }
 
 // lead is the queue level a talkspurt starts with: one device period rounded

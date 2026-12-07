@@ -20,15 +20,11 @@ func HandlePacket(
 	packet protocol.VoicePacket,
 	addr *net.UDPAddr,
 ) error {
-	return handlePacket(conn, hub, cache, packet, addr, nil)
-}
-
-func handlePacket(conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, packet protocol.VoicePacket, addr *net.UDPAddr, timing *voiceTimingSample) error {
 	switch packet.Type {
 	case protocol.PacketVoice, protocol.PacketVoiceBundle:
 		return nil // reserved old wire formats, never forwarded
 	case protocol.PacketVoiceBundleV2:
-		err := handleVoiceV2(conn, hub, packet, addr, timing)
+		err := HandleVoicePacket(conn, hub, packet, addr)
 		if errors.Is(err, ErrSessionNotFound) || errors.Is(err, ErrInvalidSessionAddr) {
 			return nil
 		}
@@ -86,10 +82,20 @@ func ServeUDPWithTiming(ctx context.Context, conn *udp.ServerPacketConn, hub *Hu
 	defer rejected.Close()
 	var statusLimit statusLimiter
 	chat := newChatWorker(authenticator, conn, hub)
-	chatCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); chat.run(chatCtx) }()
-	defer func() { cancel(); <-done }()
+	relay := voiceRelayQueue{ready: make(chan struct{}, 1)}
+	workerCtx, cancel := context.WithCancel(ctx)
+	chatDone := make(chan struct{})
+	relayDone := make(chan struct{})
+	go func() { defer close(chatDone); chat.run(workerCtx) }()
+	go func() { defer close(relayDone); relay.run(workerCtx, conn, hub, rejected, timing) }()
+	defer func() {
+		cancel()
+		<-relayDone
+		<-chatDone
+		for job, ok := relay.pop(); ok; job, ok = relay.pop() {
+			timing.recordSample(job.timing)
+		}
+	}()
 
 	for {
 		packet, addr, err := conn.ReadPacket()
@@ -118,15 +124,18 @@ func ServeUDPWithTiming(ctx context.Context, conn *udp.ServerPacketConn, hub *Hu
 			continue
 		}
 		var handleErr error
-		var sample voiceTimingSample
-		var voiceSample *voiceTimingSample
-		if timing != nil && packet.Type == protocol.PacketVoiceBundleV2 {
-			sample.at = time.Now()
-			voiceSample = &sample
+		var job voiceRelayJob
+		var received time.Time
+		var sample *voiceTimingSample
+		if packet.Type == protocol.PacketVoiceBundleV2 {
+			received = time.Now()
+			if timing != nil {
+				sample = &voiceTimingSample{at: received}
+			}
 		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Lock()
-			if voiceSample != nil {
+			if sample != nil {
 				sample.policyWait = time.Since(sample.at)
 			}
 		}
@@ -140,18 +149,26 @@ func ServeUDPWithTiming(ctx context.Context, conn *udp.ServerPacketConn, hub *Hu
 			handleErr = authenticator.HandleModeration(conn, hub, cache, packet, addr)
 		case protocol.PacketAdminRequest:
 			handleErr = authenticator.HandleAdmin(conn, hub, cache, packet, addr)
-		default:
-			started := voiceSample.begin()
-			handleErr = handlePacket(conn, hub, cache, packet, addr, voiceSample)
-			if voiceSample != nil {
+		case protocol.PacketVoiceBundleV2:
+			started := sample.begin()
+			job, handleErr = prepareVoiceRelay(hub, packet, addr, received, sample)
+			if errors.Is(handleErr, ErrSessionNotFound) || errors.Is(handleErr, ErrInvalidSessionAddr) {
+				handleErr = nil
+			}
+			if sample != nil {
 				sample.handle = time.Since(started)
 			}
+		default:
+			handleErr = HandlePacket(conn, hub, cache, packet, addr)
 		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Unlock()
 		}
-		if voiceSample != nil {
-			timing.record(sample)
+		if len(job.recipients) > 0 {
+			evicted := relay.push(job)
+			timing.recordSample(evicted.timing)
+		} else {
+			timing.recordSample(sample)
 		}
 		if err := handleErr; err != nil {
 			if packet.Type == protocol.PacketVoiceBundleV2 || packet.Type == protocol.PacketVoiceSummary || packet.Type == protocol.PacketVoiceReport {
