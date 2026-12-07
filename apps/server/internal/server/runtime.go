@@ -285,7 +285,7 @@ func Run(ctx context.Context, config RunConfig) (runErr error) {
 		configSource,
 		len(hub.ListChannels()),
 	)
-	return withoutCancellation(voice.ServeUDPWithTiming(ctx, conn, hub, cache, authenticator, voiceTiming))
+	return withoutCancellation(voice.ServeUDP(ctx, conn, hub, cache, authenticator, voiceTiming))
 }
 
 func withoutCancellation(err error) error {

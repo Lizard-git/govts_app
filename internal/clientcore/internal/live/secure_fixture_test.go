@@ -72,7 +72,7 @@ func (s *secureTestServer) serve(t *testing.T, hub *voice.Hub) func() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- voice.ServeUDP(ctx, s.conn, hub, voice.NewRequestCache(), authenticator) }()
+	go func() { done <- voice.ServeUDP(ctx, s.conn, hub, voice.NewRequestCache(), authenticator, nil) }()
 	return func() {
 		cancel()
 		select {

@@ -48,13 +48,6 @@ func HandleHeartbeatPacket(
 	if err := protocol.ValidateEmptyLifecyclePayload(protocol.PacketHeartbeat, packet.Payload); err != nil {
 		return cacheAndSendSessionError(conn, cache, packet, addr, err.Error())
 	}
-	if packet.Sequence&protocol.HeartbeatVoiceRelay != 0 {
-		hub.mu.Lock()
-		if session := hub.sessions[packet.SessionID]; session != nil {
-			session.voiceRelay = true
-		}
-		hub.mu.Unlock()
-	}
 	if response, ok := cache.Get(packet.SessionID, packet.RequestID); ok {
 		return conn.WritePacket(packet.SessionID, addr, response)
 	}

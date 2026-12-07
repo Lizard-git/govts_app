@@ -17,7 +17,6 @@ const voiceRelayMaxAge = 40 * time.Millisecond
 type voiceRecipient struct {
 	id    uint64
 	epoch uint32
-	relay bool
 }
 
 type voiceRelayJob struct {
@@ -27,9 +26,12 @@ type voiceRelayJob struct {
 	queuedAt    time.Time
 	deadline    time.Time
 	recipients  []voiceRecipient
-	primary     []protocol.VoiceBundleFrame
-	added       []protocol.VoiceBundleFrame
-	timing      *voiceTimingSample
+	// concurrent reports another recent unmuted speaker in the channel, the
+	// only case where waiting to combine sources can save datagrams.
+	concurrent bool
+	primary    []protocol.VoiceBundleFrame
+	added      []protocol.VoiceBundleFrame
+	timing     *voiceTimingSample
 }
 
 func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, received time.Time, timing *voiceTimingSample) (voiceRelayJob, error) {
@@ -129,10 +131,18 @@ func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, r
 		}
 		groups = append(groups, frames)
 	}
+	sender.lastVoiceAt = received
 	var recipients []voiceRecipient
+	concurrent := false
 	for id, s := range h.sessions {
-		if id != sender.ID && s.ChannelID == sender.ChannelID && !s.Deafened && s.voiceControl != nil {
-			recipients = append(recipients, voiceRecipient{id: id, epoch: s.ReceiverEpoch, relay: s.voiceRelay})
+		if id == sender.ID || s.ChannelID != sender.ChannelID {
+			continue
+		}
+		if !s.Muted && received.Sub(s.lastVoiceAt) < voiceRelayMaxAge {
+			concurrent = true
+		}
+		if !s.Deafened && s.voiceControl != nil {
+			recipients = append(recipients, voiceRecipient{id: id, epoch: s.ReceiverEpoch})
 		}
 	}
 	h.mu.Unlock()
@@ -141,7 +151,7 @@ func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, r
 	}
 	return voiceRelayJob{
 		senderID: packet.SessionID, senderAddr: addr, sourceEpoch: b.SourceEpoch, deadline: received.Add(voiceRelayMaxAge),
-		recipients: recipients, primary: groups[0], added: added, timing: timing,
+		recipients: recipients, concurrent: concurrent, primary: groups[0], added: added, timing: timing,
 	}, nil
 }
 
@@ -257,11 +267,13 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, se
 		}
 	}
 	flow.ActualFrames(byte(len(frames)))
-	if batch != nil && target.relay {
+	if batch != nil {
 		h.mu.Unlock()
-		mask := byte(1<<len(frames)) - 1
+		// Only older frames sent with a primary are copies. A repair is the
+		// recipient's first delivery of a frame recovered upstream.
+		var mask byte
 		if primary {
-			mask >>= 1
+			mask = byte(1<<(len(frames)-1)) - 1
 		}
 		batch.add(target, voiceRelayEntry{
 			group:    protocol.VoiceRelayGroup{SenderID: senderID, SourceEpoch: epoch, Frames: frames, RedundantMask: mask},

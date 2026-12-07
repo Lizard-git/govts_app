@@ -98,7 +98,7 @@ func TestVoiceBundleInsertedBeforeGapDecisionAndDecoderReset(t *testing.T) {
 	b.PushAt(audio.MediaFrame{Batch: []audio.MediaFrame{f(2), f(3), f(4)}}, now.Add(20*time.Millisecond))
 	var frames []audio.MediaFrame
 	for i := 2; i <= 5; i++ {
-		batch := b.TickAt(now.Add(time.Duration(i) * frameDuration))
+		batch := b.TickAt(now.Add(time.Duration(i)*frameDuration), VoicePlayoutTiming{}, nil)
 		if len(batch) > 1 {
 			t.Fatal("jitter emitted batch")
 		}

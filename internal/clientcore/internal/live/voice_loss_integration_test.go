@@ -179,7 +179,7 @@ func TestVoiceRecoversAcrossBothHopsWithoutDuplicatePlayback(t *testing.T) {
 			}
 			buffers.PushAt(packet, now)
 		}
-		for _, frame := range buffers.TickAt(now) {
+		for _, frame := range buffers.TickAt(now, VoicePlayoutTiming{}, nil) {
 			if frame.Missing {
 				t.Fatal("timely repair became PLC", frame.Sequence)
 			}

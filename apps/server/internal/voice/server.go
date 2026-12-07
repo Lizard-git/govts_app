@@ -56,17 +56,8 @@ func HandlePacket(
 	}
 }
 
-func ServeUDP(
-	ctx context.Context,
-	conn *udp.ServerPacketConn,
-	hub *Hub,
-	cache *RequestCache,
-	authenticator *Authenticator,
-) error {
-	return ServeUDPWithTiming(ctx, conn, hub, cache, authenticator, nil)
-}
-
-func ServeUDPWithTiming(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, authenticator *Authenticator, timing *VoiceTiming) error {
+// ServeUDP runs the UDP loop. A nil timing disables per-datagram diagnostics.
+func ServeUDP(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, authenticator *Authenticator, timing *VoiceTiming) error {
 	if authenticator == nil {
 		return errors.New("UDP authenticator is required")
 	}

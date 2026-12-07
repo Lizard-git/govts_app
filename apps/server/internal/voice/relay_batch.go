@@ -94,10 +94,14 @@ func (h *Hub) sendRelayDatagram(conn *udp.ServerPacketConn, target voiceRecipien
 	defer control.writeMu.Unlock()
 
 	var failures []error
-	for attempts := len(entries) + 1; attempts > 0 && len(entries) > 0; attempts-- {
+	retrying := false
+	// A retry follows only an expired or skipped write and must drop at least
+	// one group, so the loop is bounded by the group count. Every expired group
+	// is accounted for by the filter below, including after the final attempt.
+	for len(entries) > 0 {
 		h.mu.Lock()
 		recipient = h.sessions[target.id]
-		if recipient == nil || !recipient.voiceRelay || recipient.voiceControl != control ||
+		if recipient == nil || recipient.voiceControl != control ||
 			recipient.ReceiverEpoch != target.epoch || recipient.Addr == nil {
 			h.mu.Unlock()
 			break
@@ -128,7 +132,7 @@ func (h *Hub) sendRelayDatagram(conn *udp.ServerPacketConn, target voiceRecipien
 			groups[len(eligible)] = group
 			eligible = append(eligible, entry)
 		}
-		if len(eligible) == 0 {
+		if len(eligible) == 0 || retrying && len(eligible) == len(entries) {
 			h.mu.Unlock()
 			break
 		}
@@ -186,23 +190,7 @@ func (h *Hub) sendRelayDatagram(conn *udp.ServerPacketConn, target voiceRecipien
 		if !errors.Is(err, udp.ErrSendSkipped) && !errors.Is(err, udp.ErrSendExpired) {
 			break
 		}
-
-		// Recheck after waiting for the socket. Retry only when an expired or
-		// invalid source can be removed, which bounds retries by group count.
-		h.mu.RLock()
-		current := h.sessions[target.id]
-		now = time.Now()
-		retry := false
-		for _, entry := range entries {
-			if !now.Before(entry.deadline) || !voiceRelayReady(current, h.sessions[entry.group.SenderID], entry.group.SourceEpoch, target.epoch) {
-				retry = true
-				break
-			}
-		}
-		h.mu.RUnlock()
-		if !retry {
-			break
-		}
+		retrying = true
 	}
 	return 0, errors.Join(failures...)
 }

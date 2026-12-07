@@ -291,11 +291,8 @@ func (b *streamJitterBuffers) Flush() []audio.MediaFrame {
 	return ready
 }
 
-func (b *streamJitterBuffers) TickAt(now time.Time) []audio.MediaFrame {
-	return b.tickAt(now, VoicePlayoutTiming{}, nil)
-}
-
-func (b *streamJitterBuffers) tickAt(now time.Time, timing VoicePlayoutTiming, observe func(VoicePlayoutTiming)) []audio.MediaFrame {
+// TickAt reports per-source software tick timing when observe is set.
+func (b *streamJitterBuffers) TickAt(now time.Time, timing VoicePlayoutTiming, observe func(VoicePlayoutTiming)) []audio.MediaFrame {
 	var ready []audio.MediaFrame
 	for sender, stream := range b.bySender {
 		if stream.clock != nil {
@@ -492,7 +489,7 @@ func JitterLoopWithClock(
 		buffers.Prune(state)
 		buffers.RemoveInactive(now, DefaultStreamIdleTimeout)
 		timing := VoicePlayoutTiming{ScheduledAt: scheduled, SelectedAt: selected, TickAt: now}
-		if err := sendOrderedFrames(ctx, orderedCh, buffers.tickAt(now, timing, observeTiming)); err != nil {
+		if err := sendOrderedFrames(ctx, orderedCh, buffers.TickAt(now, timing, observeTiming)); err != nil {
 			return err
 		}
 		return sendOrderedFrames(ctx, orderedCh, []audio.MediaFrame{{PlayoutTick: true}})

@@ -133,14 +133,7 @@ func (q *voiceRelayQueue) pop() (voiceRelayJob, bool) {
 
 func (q *voiceRelayQueue) collect(ctx context.Context, first voiceRelayJob) []voiceRelayJob {
 	jobs := []voiceRelayJob{first}
-	capable := false
-	for _, recipient := range first.recipients {
-		if recipient.relay {
-			capable = true
-			break
-		}
-	}
-	if !capable {
+	if !first.concurrent {
 		return jobs
 	}
 	now := time.Now()
