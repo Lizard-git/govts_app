@@ -69,6 +69,7 @@ const (
 
 	PacketFileAccessRequest
 	PacketFileAccessAck
+	PacketVoiceRelay // downstream voice from multiple sources to one recipient
 	PacketEnd
 )
 

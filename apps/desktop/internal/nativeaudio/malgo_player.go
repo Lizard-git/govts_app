@@ -79,10 +79,15 @@ func newMalgoPlayer(config audio.CodecConfig, deviceID string, ticks *playoutTic
 // playbackCallback fills the device output and counts the codec frames the
 // device consumed as device id.
 func playbackCallback(buffer *playbackBuffer, lastCallback *atomic.Int64, ticks *playoutTicks, id uint64) func(output, _ []byte, _ uint32) {
+	trace := audio.PlayoutLogEnabled()
 	return func(output, _ []byte, _ uint32) {
-		consumed := buffer.read(output)
-		lastCallback.Store(time.Now().UnixNano())
+		consumed, missing := buffer.readWithUnderrun(output, trace)
+		now := time.Now()
+		lastCallback.Store(now.UnixNano())
 		ticks.add(id, consumed)
+		if missing > 0 {
+			audio.RecordOutputUnderrun(now, id, len(output), missing)
+		}
 	}
 }
 

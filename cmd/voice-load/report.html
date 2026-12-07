@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Нагрузочный отчёт Sonoryx</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #e9f1f8; background: #101923; }
+  [hidden] { display: none !important; }
+  body { max-width: 1152px; margin: auto; padding: 32px 20px; }
+  h1 { font-size: clamp(26px, 5vw, 40px); margin: 0 0 12px; }
+  h2 { font-size: 19px; margin: 0 0 12px; }
+  p { color: #b7c8d7; margin: 0 0 12px; }
+  .panel, .metric { background: #192633; border: 1px solid #334656; border-radius: 12px; padding: 18px; }
+  .panel { margin-bottom: 16px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
+  .metric strong { display: block; font-size: 25px; padding-top: 5px; }
+  .metric span, .legend { color: #b7c8d7; font-size: 14px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0 16px; }
+  label { display: grid; gap: 6px; }
+  input, select { font: inherit; max-width: 100%; }
+  select { border: 1px solid #587084; border-radius: 6px; padding: 5px; background: #101923; color: inherit; }
+  canvas { display: block; width: 100%; height: 245px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; background: var(--swatch); margin-right: 6px; border-radius: 50%; }
+  .table-scroll { overflow-x: auto; max-height: 390px; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+  th, td { padding: 8px; border-bottom: 1px solid #334656; }
+  th { position: sticky; top: 0; background: #192633; }
+  .number { text-align: right; font-variant-numeric: tabular-nums; }
+  #status { margin: 12px 0 0; overflow-wrap: anywhere; }
+  #status.error { color: #ffc09b; }
+</style>
+</head>
+<body>
+<h1>Нагрузочный отчёт Sonoryx</h1>
+<section class="panel">
+  <label>Файлы отчёта <input id="files" type="file" accept=".csv,text/csv" multiple></label>
+  <p id="status" role="status">Выберите основной CSV и, если есть, файл <code>*-late.csv</code> того же прогона.</p>
+</section>
+<main id="report" hidden>
+  <section class="metrics" id="metrics" aria-label="Сводка прогона"></section>
+  <section class="panel">
+    <h2>Поздние кадры</h2>
+    <p id="late-note"></p>
+    <div class="filters">
+      <label>Получатель <select id="listener"></select></label>
+      <label id="sender-label">Источник <select id="sender"></select></label>
+      <label id="reason-label">Причина <select id="reason"></select></label>
+    </div>
+    <canvas id="late-chart" role="img" aria-label="Динамика поздних кадров по времени"></canvas>
+    <div class="legend" id="late-legend"></div>
+  </section>
+  <section class="panel" id="pair-panel" hidden>
+    <h2>Пары и причины</h2>
+    <p id="pair-note"></p>
+    <div class="table-scroll">
+      <table><thead><tr><th>Источник</th><th>Получатель</th><th>Причина</th><th class="number">Кадры</th></tr></thead><tbody id="pairs"></tbody></table>
+    </div>
+  </section>
+  <section class="panel" id="pcm-panel" hidden>
+    <h2>Отставание выданного PCM</h2>
+    <p>Разница между временем прогона и длительностью PCM, выданного микшером. Это не замер задержки до уха.</p>
+    <canvas id="pcm-chart" role="img" aria-label="Отставание выданного PCM в секундах"></canvas>
+    <div class="legend" id="pcm-legend"></div>
+  </section>
+</main>
+<script type="application/json" id="embedded">null</script>
+<script>
+const $ = id => document.getElementById(id);
+const nf = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 2});
+const colors = ['#56d8c6', '#ffb967', '#b8a6ff', '#74baff', '#f695ac', '#c4dc82'];
+const reasons = {
+  history_window: 'За пределами окна приёма',
+  sequence_behind: 'Номер кадра уже пройден',
+  arrival_after_deadline: 'Поздняя отметка приёма',
+  jitter_input_delay: 'Задержка до jitter-буфера',
+  queue_trim: 'Обрезка очереди',
+  playout_behind: 'Отставание тика воспроизведения',
+};
+const label = key => reasons[key] ?? key;
+const number = value => value == null || value === '' ? null : Number(value);
+const second = row => Number(row.elapsed_ms) / 1000;
+const sender = row => row.sender ? `${row.sender} · ${row.sender_session_id}` : `Сессия ${row.sender_session_id}`;
+let stats = null;
+let diagnostics = null;
+
+function parseCSV(input) {
+  const rows = [];
+  let token = '', line = [], quoted = false;
+  const finish = () => {
+    line.push(token);
+    if (line.some(Boolean)) rows.push(line);
+    line = [];
+    token = '';
+  };
+  const text = input.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') { token += '"'; i++; }
+      else quoted = !quoted;
+    } else if (ch === ',' && !quoted) {
+      line.push(token);
+      token = '';
+    } else if (ch === '\n' && !quoted) finish();
+    else token += ch;
+  }
+  if (quoted) throw new Error('В CSV осталась незакрытая кавычка.');
+  if (line.length || token) finish();
+  const header = rows.shift();
+  const mainFields = ['client', 'role', 'connected', 'elapsed_ms', 'rtt_ms', 'late_frames_window', 'playback_samples_total'];
+  const lateFields = ['listener', 'sender_session_id', 'sender', 'reason', 'frames', 'elapsed_ms'];
+  const kind = header && (mainFields.every(field => header.includes(field)) ? 'stats' : lateFields.every(field => header.includes(field)) ? 'late' : null);
+  if (!kind || rows.some(row => row.length !== header.length)) throw new Error('Формат CSV не распознан.');
+  return {kind, rows: rows.map(row => Object.fromEntries(header.map((key, i) => [key, row[i]])))};
+}
+
+async function loadFiles(files) {
+  const loaded = {};
+  for (const file of files) {
+    let data;
+    try { data = parseCSV(await file.text()); }
+    catch (error) { throw new Error(`${file.name}: ${error.message}`); }
+    if (loaded[data.kind]) throw new Error('Выберите один основной CSV и один файл причин.');
+    loaded[data.kind] = {name: file.name, rows: data.rows};
+  }
+  if (loaded.stats) {
+    stats = loaded.stats;
+    diagnostics = loaded.late ?? null;
+  } else if (loaded.late) {
+    diagnostics = loaded.late;
+    if (stats && diagnostics.name !== stats.name.replace(/\.csv$/i, '-late.csv')) stats = null;
+  }
+  startReport();
+}
+
+function options(id, all, values) {
+  $(id).replaceChildren(new Option(all, ''), ...[...values].sort((a, b) => a[1].localeCompare(b[1], 'ru')).map(([id, name]) => new Option(name, id)));
+}
+
+function startReport() {
+  const rows = stats?.rows ?? [];
+  const late = diagnostics?.rows ?? [];
+  const receivers = new Set([...rows.map(row => row.client), ...late.map(row => row.listener)]);
+  options('listener', 'Все получатели', [...receivers].map(name => [name, name]));
+  options('sender', 'Все источники', new Map(late.map(row => [row.sender_session_id, sender(row)])));
+  options('reason', 'Все причины', [...new Set(late.map(row => row.reason))].map(key => [key, label(key)]));
+  $('sender-label').hidden = !diagnostics;
+  $('reason-label').hidden = !diagnostics;
+  $('pair-panel').hidden = !diagnostics;
+  $('pcm-panel').hidden = !rows.length;
+  $('status').className = '';
+  $('status').textContent = [stats?.name, diagnostics?.name].filter(Boolean).join(' · ');
+  $('report').hidden = false;
+  draw();
+}
+
+function series(rows, key, value) {
+  const by = new Map();
+  for (const row of rows) {
+    const group = key(row);
+    const points = by.get(group) ?? [];
+    points.push([second(row), value(row)]);
+    by.set(group, points);
+  }
+  return [...by].map(([key, points]) => [key, points.sort((a, b) => a[0] - b[0])]);
+}
+
+function draw() {
+  const rows = stats?.rows ?? [];
+  const late = diagnostics?.rows ?? [];
+  const listener = $('listener').value;
+  const source = $('sender').value;
+  const reason = $('reason').value;
+  const end = [...rows, ...late].reduce((max, row) => Math.max(max, second(row)), 0);
+  const rtts = rows.map(row => number(row.rtt_ms)).filter(Number.isFinite).sort((a, b) => a - b);
+  const p95 = rtts.length ? `${nf.format(rtts[Math.ceil(rtts.length * 0.95) - 1])} мс` : '—';
+  const cards = [
+    ['Клиенты', rows.length ? new Set(rows.map(row => row.client)).size : '—'],
+    ['Длительность', rows.length ? `${nf.format(end)} с` : '—'],
+    ['RTT p95', p95],
+    diagnostics ? ['Поздних кадров за прогон', nf.format(late.reduce((n, row) => n + Number(row.frames), 0))] :
+      ['Пик поздних кадров / 30 с', rows.some(row => row.late_frames_window !== '') ? nf.format(rows.reduce((max, row) => Math.max(max, Number(row.late_frames_window)), 0)) : '—'],
+  ];
+  $('metrics').replaceChildren(...cards.map(([name, value]) => {
+    const card = document.createElement('div');
+    card.className = 'metric';
+    const caption = document.createElement('span'); caption.textContent = name;
+    const data = document.createElement('strong'); data.textContent = value;
+    card.append(caption, data);
+    return card;
+  }));
+
+  const clientRows = rows.filter(row => !listener || row.client === listener);
+  if (diagnostics) {
+    $('late-note').textContent = 'Число событий за интервал CSV. Первый замер в 0 с может включать события до начала измерения.';
+    const matching = late.filter(row => (!listener || row.listener === listener) && (!source || row.sender_session_id === source) && (!reason || row.reason === reason));
+    const grouped = new Map();
+    const times = new Set([...rows, ...late].map(second));
+    for (const row of matching) {
+      const points = grouped.get(row.reason) ?? new Map();
+      points.set(second(row), (points.get(second(row)) ?? 0) + Number(row.frames));
+      grouped.set(row.reason, points);
+    }
+    const timeline = [...times].sort((a, b) => a - b);
+    chart('late', [...grouped].map(([key, points]) => [label(key), timeline.map(t => [t, points.get(t) ?? 0])]), end, 'кадров', 'В выбранном срезе нет событий.');
+    pairs(matching);
+  } else {
+    $('late-note').textContent = 'Основной CSV содержит перекрывающиеся 30-секундные окна. Показаны до шести клиентов с наибольшим пиком. Источники и причины доступны только в *-late.csv.';
+    const lines = series(clientRows, row => row.client, row => number(row.late_frames_window));
+    const peak = points => points.reduce((max, [, value]) => Math.max(max, value ?? 0), 0);
+    lines.sort((a, b) => peak(b[1]) - peak(a[1]));
+    chart('late', lines.slice(0, 6), end, 'кадров / 30 с', 'Нет данных о поздних кадрах.');
+  }
+  if (rows.length) {
+    const lines = series(clientRows, row => row.client, row => second(row) - Number(row.playback_samples_total) / 48000);
+    lines.sort((a, b) => (b[1].at(-1)?.[1] ?? 0) - (a[1].at(-1)?.[1] ?? 0));
+    chart('pcm', lines.slice(0, 6), end, 'секунд', 'Нет данных для получателя.');
+  }
+}
+
+function pairs(rows) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const key = JSON.stringify([row.sender_session_id, row.listener, row.reason]);
+    const entry = grouped.get(key) ?? {row, count: 0};
+    if (row.sender) entry.row = row;
+    entry.count += Number(row.frames);
+    grouped.set(key, entry);
+  }
+  $('pair-note').textContent = grouped.size ? `Строк после группировки: ${nf.format(grouped.size)}.` : 'В выбранном срезе нет событий.';
+  $('pairs').replaceChildren(...[...grouped.values()].sort((a, b) => b.count - a.count).map(({row, count}) => {
+    const tr = document.createElement('tr');
+    [sender(row), row.listener, label(row.reason), nf.format(count)].forEach((value, i) => {
+      const td = document.createElement('td'); td.textContent = value;
+      if (i === 3) td.className = 'number';
+      tr.append(td);
+    });
+    return tr;
+  }));
+}
+
+function chart(id, lines, end, unit, empty) {
+  const canvas = $(`${id}-chart`);
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  if (!width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale; canvas.height = height * scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.font = '12px system-ui';
+  ctx.fillStyle = '#b7c8d7';
+  const usable = lines.filter(([, points]) => points.some(([, value]) => Number.isFinite(value)));
+  $(`${id}-legend`).replaceChildren(...usable.map(([name], i) => {
+    const item = document.createElement('span'); item.textContent = name; item.style.setProperty('--swatch', colors[i % colors.length]); return item;
+  }));
+  if (!usable.length) { ctx.fillText(empty, 8, 24); return; }
+  const left = 58, right = width - 18, top = 23, bottom = height - 33;
+  const topValue = usable.reduce((max, [, points]) => points.reduce((m, [, v]) => Number.isFinite(v) ? Math.max(m, v) : m, max), 0);
+  const step = Math.max(1, Math.ceil(topValue / 4));
+  const x = t => left + t / Math.max(end, 1) * (right - left);
+  const y = v => bottom - v / (4 * step) * (bottom - top);
+  ctx.fillText(unit, left, 12);
+  for (let i = 0; i <= 4; i++) {
+    ctx.strokeStyle = '#334656';
+    ctx.beginPath(); ctx.moveTo(left, y(i * step)); ctx.lineTo(right, y(i * step)); ctx.stroke();
+    ctx.fillText(nf.format(i * step), 4, y(i * step) + 4);
+    const t = end * i / 4;
+    ctx.fillText(`${nf.format(t)} с`, x(t) - (i === 4 ? 25 : 0), bottom + 21);
+  }
+  usable.forEach(([, points], i) => {
+    ctx.strokeStyle = colors[i % colors.length]; ctx.lineWidth = 2;
+    ctx.beginPath();
+    let previous = false;
+    for (const [t, v] of points) {
+      if (!Number.isFinite(v)) { previous = false; continue; }
+      if (previous) ctx.lineTo(x(t), y(Math.max(0, v)));
+      else ctx.moveTo(x(t), y(Math.max(0, v)));
+      previous = true;
+    }
+    ctx.stroke();
+    if (points.length === 1 && Number.isFinite(points[0][1])) {
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillRect(x(points[0][0]) - 2, y(points[0][1]) - 2, 4, 4);
+    }
+  });
+}
+
+$('files').addEventListener('change', async event => {
+  try { await loadFiles(event.target.files); }
+  catch (error) { $('status').className = 'error'; $('status').textContent = error.message; }
+});
+['listener', 'sender', 'reason'].forEach(id => $(id).addEventListener('change', draw));
+window.addEventListener('resize', () => { if (!$('report').hidden) draw(); });
+const embedded = JSON.parse($('embedded').textContent);
+if (embedded) {
+  stats = embedded.stats ?? null;
+  diagnostics = embedded.late ?? null;
+  startReport();
+}
+</script>
+</body>
+</html>

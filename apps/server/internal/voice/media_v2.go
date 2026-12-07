@@ -12,28 +12,54 @@ import (
 	"uniclog.io/sonoryx/internal/voiceflow"
 )
 
-func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr) error {
+const voiceRelayMaxAge = 40 * time.Millisecond
+
+type voiceRecipient struct {
+	id    uint64
+	epoch uint32
+}
+
+type voiceRelayJob struct {
+	senderID    uint64
+	senderAddr  *net.UDPAddr
+	sourceEpoch uint32
+	queuedAt    time.Time
+	deadline    time.Time
+	recipients  []voiceRecipient
+	// concurrent reports another recent unmuted speaker in the channel, the
+	// only case where waiting to combine sources can save datagrams.
+	concurrent bool
+	primary    []protocol.VoiceBundleFrame
+	added      []protocol.VoiceBundleFrame
+	timing     *voiceTimingSample
+}
+
+func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, received time.Time, timing *voiceTimingSample) (voiceRelayJob, error) {
 	if err := ValidateSessionAddr(h, packet.SessionID, addr); err != nil {
-		return err
+		return voiceRelayJob{}, err
 	}
 	b, err := protocol.DecodeVoiceBundleV2Packet(packet, true)
 	if err != nil {
-		return err
+		return voiceRelayJob{}, err
 	}
 	// Transport reception is recorded before mute/epoch policy decisions.
 	h.RecordVoicePacket(packet.SessionID, b.DatagramSequence)
+	waitStarted := timing.begin()
 	h.mu.Lock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	sender := h.sessions[packet.SessionID]
 	if sender == nil {
 		h.mu.Unlock()
-		return ErrSessionNotFound
+		return voiceRelayJob{}, ErrSessionNotFound
 	}
 	flow := h.voiceEndpointLocked(sender, time.Now())
 	flow.Receive(b.DatagramSequence, time.Now())
 	flow.ReceivedFrames(byte(len(b.Frames)))
 	if sender.Muted || sender.ChannelID == 0 || sender.SourceEpoch != b.SourceEpoch {
 		h.mu.Unlock()
-		return nil
+		return voiceRelayJob{}, nil
 	}
 	sender.LastSeen = time.Now()
 	if sender.voiceFrames == nil {
@@ -45,7 +71,7 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 	if err != nil {
 		flow.ProtocolDrop()
 		h.mu.Unlock()
-		return fmt.Errorf("%w: %v", protocol.ErrInvalidVoiceBundle, err)
+		return voiceRelayJob{}, fmt.Errorf("%w: %v", protocol.ErrInvalidVoiceBundle, err)
 	}
 	if sender.voiceFrames.Late > lateBefore {
 		flow.Frame(b.DatagramSequence, 1, uint32(sender.voiceFrames.Late-lateBefore))
@@ -57,7 +83,7 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 	}
 	if len(added) == 0 {
 		h.mu.Unlock()
-		return nil
+		return voiceRelayJob{}, nil
 	}
 	var groups [][]protocol.VoiceBundleFrame
 	covered := make(map[uint32]bool)
@@ -105,17 +131,37 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 		}
 		groups = append(groups, frames)
 	}
-	var recipients []uint64
+	sender.lastVoiceAt = received
+	var recipients []voiceRecipient
+	concurrent := false
 	for id, s := range h.sessions {
-		if id != sender.ID && s.ChannelID == sender.ChannelID && !s.Deafened && s.voiceControl != nil {
-			recipients = append(recipients, id)
+		if id == sender.ID || s.ChannelID != sender.ChannelID {
+			continue
+		}
+		if !s.Muted && received.Sub(s.lastVoiceAt) < voiceRelayMaxAge {
+			concurrent = true
+		}
+		if !s.Deafened && s.voiceControl != nil {
+			recipients = append(recipients, voiceRecipient{id: id, epoch: s.ReceiverEpoch})
 		}
 	}
 	h.mu.Unlock()
+	if timing != nil {
+		timing.recipients = len(recipients)
+	}
+	return voiceRelayJob{
+		senderID: packet.SessionID, senderAddr: addr, sourceEpoch: b.SourceEpoch, deadline: received.Add(voiceRelayMaxAge),
+		recipients: recipients, concurrent: concurrent, primary: groups[0], added: added, timing: timing,
+	}, nil
+}
+
+func (job voiceRelayJob) send(conn *udp.ServerPacketConn, h *Hub, expiries *voiceRelayWriteExpiries, batch *voiceRelayBatch) error {
+	timing := job.timing
+	fanoutStarted := timing.begin()
 	var failures []error
-	for _, id := range recipients {
+	for _, recipient := range job.recipients {
 		covered := make(map[uint32]bool)
-		written, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, groups[0], true, now)
+		written, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.primary, true, job.deadline, timing, expiries, batch)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -124,11 +170,11 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 			covered[seq] = true
 		}
 		repairs := 0
-		for i := len(added) - 1; i >= 0 && repairs < 2; i-- {
-			if covered[added[i].Sequence] {
+		for i := len(job.added) - 1; i >= 0 && repairs < 2; i-- {
+			if covered[job.added[i].Sequence] {
 				continue
 			}
-			_, err := h.writeVoiceV2(conn, id, packet.SessionID, b.SourceEpoch, []protocol.VoiceBundleFrame{added[i]}, false, now)
+			_, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.added[i:i+1], false, job.deadline, timing, expiries, batch)
 			repairs++
 			if err != nil {
 				failures = append(failures, err)
@@ -136,12 +182,20 @@ func handleVoiceV2(conn *udp.ServerPacketConn, h *Hub, packet protocol.VoicePack
 			}
 		}
 	}
+	if timing != nil {
+		timing.fanout = time.Since(fanoutStarted)
+	}
 
 	return errors.Join(failures...)
 }
 
-func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, created time.Time) ([]uint32, error) {
+func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, deadline time.Time, timing *voiceTimingSample, expiries *voiceRelayWriteExpiries, batch *voiceRelayBatch) ([]uint32, error) {
+	id := target.id
+	waitStarted := timing.begin()
 	h.mu.RLock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	recipient := h.sessions[id]
 	var control *voiceControlSession
 	if recipient != nil {
@@ -151,19 +205,31 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoc
 	if control == nil {
 		return nil, nil
 	}
+	waitStarted = timing.begin()
 	control.writeMu.Lock()
 	defer control.writeMu.Unlock()
+	if timing != nil {
+		timing.recipientWait += time.Since(waitStarted)
+	}
+	waitStarted = timing.begin()
 	h.mu.Lock()
+	if timing != nil {
+		timing.hubWait += time.Since(waitStarted)
+	}
 	recipient = h.sessions[id]
 	sender := h.sessions[senderID]
-	if recipient == nil || recipient.voiceControl != control || sender == nil || sender.Muted || recipient.Deafened || sender.SourceEpoch != epoch || sender.ChannelID == 0 || sender.ChannelID != recipient.ChannelID || control.ackReceiverEpoch != recipient.ReceiverEpoch || control.ackSources[senderID] != epoch {
+	if recipient == nil || recipient.voiceControl != control || !voiceRelayReady(recipient, sender, epoch, target.epoch) {
 		h.mu.Unlock()
 		return nil, nil
 	}
 	now := time.Now()
 	flow := h.voiceEndpointLocked(recipient, now)
-	if now.Sub(created) > 40*time.Millisecond {
+	if !now.Before(deadline) {
+		expiries.record(primary)
 		flow.QueueDrop(now)
+		if timing != nil {
+			timing.expiredBeforeWrite++
+		}
 		h.mu.Unlock()
 		return nil, nil
 	}
@@ -201,21 +267,59 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, id, senderID uint64, epoc
 		}
 	}
 	flow.ActualFrames(byte(len(frames)))
+	if batch != nil {
+		h.mu.Unlock()
+		// Only older frames sent with a primary are copies. A repair is the
+		// recipient's first delivery of a frame recovered upstream.
+		var mask byte
+		if primary {
+			mask = byte(1<<(len(frames)-1)) - 1
+		}
+		batch.add(target, voiceRelayEntry{
+			group:    protocol.VoiceRelayGroup{SenderID: senderID, SourceEpoch: epoch, Frames: frames, RedundantMask: mask},
+			deadline: deadline, timing: timing, primary: primary,
+		})
+		return voiceFrameSequences(frames), nil
+	}
 	control.lastDatagram++
 	sequence := control.lastDatagram
 	packet, err := protocol.NewVoiceBundleV2Packet(senderID, protocol.VoiceBundleV2{DatagramSequence: sequence, SourceEpoch: epoch, ReceiverEpoch: recipient.ReceiverEpoch, Frames: frames}, false)
 	dest := *cloneSession(recipient)
 	h.mu.Unlock()
 	if err == nil {
-		err = conn.WritePacketBefore(dest.ID, dest.Addr, packet, created.Add(40*time.Millisecond))
+		var writeTiming udp.PacketWriteTiming
+		var metrics *udp.PacketWriteTiming
+		if timing != nil {
+			metrics = &writeTiming
+		}
+		err = conn.WritePacketBeforeIf(dest.ID, dest.Addr, packet, deadline, metrics, func() bool {
+			h.mu.RLock()
+			defer h.mu.RUnlock()
+			current := h.sessions[id]
+			return voiceRelayReady(current, h.sessions[senderID], epoch, target.epoch) &&
+				current.voiceControl == control && current.Addr != nil && current.Addr.AddrPort() == dest.Addr.AddrPort()
+		})
+		if errors.Is(err, udp.ErrSendSkipped) {
+			// A policy change can invalidate a datagram after its sequence was
+			// reserved. It is not a socket failure or congestion signal.
+			return nil, nil
+		}
+		if timing != nil {
+			timing.recordWrite(writeTiming, err)
+		}
 		if errors.Is(err, udp.ErrSendExpired) {
+			expiries.record(primary)
 			flow.QueueDrop(time.Now())
 		}
 	}
-	flow.Sent(sequence, err == nil, primary, now)
+	flow.Sent(sequence, err == nil, primary, time.Now())
+	return voiceFrameSequences(frames), err
+}
+
+func voiceFrameSequences(frames []protocol.VoiceBundleFrame) []uint32 {
 	written := make([]uint32, 0, len(frames))
 	for _, f := range frames {
 		written = append(written, f.Sequence)
 	}
-	return written, err
+	return written
 }

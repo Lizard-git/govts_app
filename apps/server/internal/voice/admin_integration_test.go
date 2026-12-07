@@ -116,7 +116,7 @@ func TestRemoteAdministrationOverSecureUDP(t *testing.T) {
 	authenticator.SetAdministration(administration)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = voice.ServeUDP(ctx, server, hub, voice.NewRequestCache(), authenticator) }()
+	go func() { _ = voice.ServeUDP(ctx, server, hub, voice.NewRequestCache(), authenticator, nil) }()
 	go func() { _ = voice.DispatchEvents(ctx, hub, server) }()
 
 	endpoint := server.LocalAddr().(*net.UDPAddr).AddrPort()

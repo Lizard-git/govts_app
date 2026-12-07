@@ -439,7 +439,7 @@ func startChatUDP(t *testing.T, dir string) (string, ed25519.PublicKey, string) 
 	filesDone := make(chan struct{})
 	go func() { defer close(filesDone); files.Run(ctx) }()
 	done := make(chan error, 1)
-	go func() { done <- voice.ServeUDP(ctx, conn, hub, voice.NewRequestCache(), auth) }()
+	go func() { done <- voice.ServeUDP(ctx, conn, hub, voice.NewRequestCache(), auth, nil) }()
 	t.Cleanup(func() {
 		cancel()
 		fileServer.Close()

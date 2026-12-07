@@ -52,6 +52,8 @@ func main() {
 	log.Printf("client starting: version=%s", applicationVersion())
 	if slices.Contains(os.Args[1:], audio.SoundLogFlag) {
 		audio.SetSoundLog(true)
+		stopPlayoutLog := audio.StartPlayoutLog()
+		defer stopPlayoutLog()
 		log.Printf("sound cue trace enabled: flag=%s", audio.SoundLogFlag)
 	}
 	if err := clientsettings.MigrateLegacyProfile(configDir); err != nil {

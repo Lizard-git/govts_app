@@ -44,7 +44,9 @@ type Session struct {
 	PreviousFileCredential       [32]byte
 	PreviousFileCredentialExpiry time.Time
 	// VoiceBundles reports that the client accepts PacketVoiceBundle.
-	VoiceBundles  bool
+	VoiceBundles bool
+	// lastVoiceAt is the arrival of the newest relayed voice datagram.
+	lastVoiceAt   time.Time
 	voiceSeen     map[uint32]struct{}
 	voiceArrivals []voiceSample
 	// lastVoice is the sender's previous frame kept for server → client

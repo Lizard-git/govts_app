@@ -59,6 +59,7 @@ func main() {
 	configPath := flag.String("config", "", "path to server JSON config")
 	databasePath := flag.String("db", "sonoryx.db", "path to persistent SQLite database")
 	logPath := flag.String("log-file", "logs/server.log", "base path for per-run server log files")
+	voiceTimingPath := flag.String("voice-timing", "", "write per-datagram server voice timings to a new CSV file")
 	port := flag.Int("port", 9000, "UDP listen port (1..65535)")
 	mediaPort := flag.Int("media-port", -1, "HTTPS media signaling port; -1 uses voice port + 2, 0 disables screen sharing")
 	mediaMinPort := flag.Int("media-min-port", 20000, "first UDP port used by WebRTC")
@@ -104,6 +105,7 @@ func main() {
 		DatabasePath:      *databasePath,
 		VoiceIdentityPath: *voiceIdentity,
 		VoicePort:         *port,
+		VoiceTimingPath:   *voiceTimingPath,
 		MediaPort:         *mediaPort,
 		MediaMinPort:      *mediaMinPort,
 		MediaMaxPort:      *mediaMaxPort,

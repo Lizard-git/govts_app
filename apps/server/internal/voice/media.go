@@ -2,6 +2,7 @@ package voice
 
 import (
 	"net"
+	"time"
 
 	"uniclog.io/sonoryx/internal/protocol"
 	"uniclog.io/sonoryx/internal/transport/udp"
@@ -13,7 +14,11 @@ func HandleVoicePacket(
 	packet protocol.VoicePacket,
 	addr *net.UDPAddr,
 ) error {
-	return handleVoiceV2(conn, hub, packet, addr)
+	job, err := prepareVoiceRelay(hub, packet, addr, time.Now(), nil)
+	if err != nil || len(job.recipients) == 0 {
+		return err
+	}
+	return job.send(conn, hub, nil, nil)
 }
 
 func FindRecipients(hub *Hub, packet protocol.VoicePacket) ([]Session, error) {

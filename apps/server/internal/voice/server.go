@@ -56,13 +56,8 @@ func HandlePacket(
 	}
 }
 
-func ServeUDP(
-	ctx context.Context,
-	conn *udp.ServerPacketConn,
-	hub *Hub,
-	cache *RequestCache,
-	authenticator *Authenticator,
-) error {
+// ServeUDP runs the UDP loop. A nil timing disables per-datagram diagnostics.
+func ServeUDP(ctx context.Context, conn *udp.ServerPacketConn, hub *Hub, cache *RequestCache, authenticator *Authenticator, timing *VoiceTiming) error {
 	if authenticator == nil {
 		return errors.New("UDP authenticator is required")
 	}
@@ -78,10 +73,20 @@ func ServeUDP(
 	defer rejected.Close()
 	var statusLimit statusLimiter
 	chat := newChatWorker(authenticator, conn, hub)
-	chatCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); chat.run(chatCtx) }()
-	defer func() { cancel(); <-done }()
+	relay := voiceRelayQueue{ready: make(chan struct{}, 1)}
+	workerCtx, cancel := context.WithCancel(ctx)
+	chatDone := make(chan struct{})
+	relayDone := make(chan struct{})
+	go func() { defer close(chatDone); chat.run(workerCtx) }()
+	go func() { defer close(relayDone); relay.run(workerCtx, conn, hub, rejected, timing) }()
+	defer func() {
+		cancel()
+		<-relayDone
+		<-chatDone
+		for job, ok := relay.pop(); ok; job, ok = relay.pop() {
+			timing.recordSample(job.timing)
+		}
+	}()
 
 	for {
 		packet, addr, err := conn.ReadPacket()
@@ -110,8 +115,20 @@ func ServeUDP(
 			continue
 		}
 		var handleErr error
+		var job voiceRelayJob
+		var received time.Time
+		var sample *voiceTimingSample
+		if packet.Type == protocol.PacketVoiceBundleV2 {
+			received = time.Now()
+			if timing != nil {
+				sample = &voiceTimingSample{at: received}
+			}
+		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Lock()
+			if sample != nil {
+				sample.policyWait = time.Since(sample.at)
+			}
 		}
 		switch packet.Type {
 		case protocol.PacketHello:
@@ -123,11 +140,26 @@ func ServeUDP(
 			handleErr = authenticator.HandleModeration(conn, hub, cache, packet, addr)
 		case protocol.PacketAdminRequest:
 			handleErr = authenticator.HandleAdmin(conn, hub, cache, packet, addr)
+		case protocol.PacketVoiceBundleV2:
+			started := sample.begin()
+			job, handleErr = prepareVoiceRelay(hub, packet, addr, received, sample)
+			if errors.Is(handleErr, ErrSessionNotFound) || errors.Is(handleErr, ErrInvalidSessionAddr) {
+				handleErr = nil
+			}
+			if sample != nil {
+				sample.handle = time.Since(started)
+			}
 		default:
 			handleErr = HandlePacket(conn, hub, cache, packet, addr)
 		}
 		if authenticator.policyGate != nil {
 			authenticator.policyGate.Unlock()
+		}
+		if len(job.recipients) > 0 {
+			evicted := relay.push(job)
+			timing.recordSample(evicted.timing)
+		} else {
+			timing.recordSample(sample)
 		}
 		if err := handleErr; err != nil {
 			if packet.Type == protocol.PacketVoiceBundleV2 || packet.Type == protocol.PacketVoiceSummary || packet.Type == protocol.PacketVoiceReport {

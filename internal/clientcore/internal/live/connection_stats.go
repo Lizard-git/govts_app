@@ -400,6 +400,14 @@ func (s *State) RecordVoiceArrival(sender uint64, sequence uint32) {
 // RecordVoiceDatagram observes v2 transport before any audio policy filter.
 // Summary/report interval accounting will replace this rolling estimate.
 func (s *State) RecordVoiceDatagram(generation uint64, sequence uint32, frameCounts ...byte) {
+	var copies byte
+	if len(frameCounts) > 0 {
+		copies = max(1, frameCounts[0]) - 1
+	}
+	s.recordVoiceDatagram(generation, sequence, copies, frameCounts...)
+}
+
+func (s *State) recordVoiceDatagram(generation uint64, sequence uint32, copies byte, frameCounts ...byte) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.generation != generation || s.sessionID == 0 {
@@ -407,7 +415,7 @@ func (s *State) RecordVoiceDatagram(generation uint64, sequence uint32, frameCou
 	}
 	s.voiceFlow.Receive(sequence, time.Now())
 	if len(frameCounts) > 0 {
-		s.voiceFlow.ReceivedFrames(frameCounts[0])
+		s.voiceFlow.ReceivedFrameGroup(frameCounts[0], copies)
 	}
 	s.measurements.mu.Lock()
 	s.measurements.datagramMode = true

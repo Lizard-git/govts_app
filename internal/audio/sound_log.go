@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 )
 
-// SoundLogFlag turns on the per-cue diagnostics in client.log.
+// SoundLogFlag turns on sound cue and playout diagnostics in client.log.
 const SoundLogFlag = "--sound-log"
 
 var soundLog atomic.Bool

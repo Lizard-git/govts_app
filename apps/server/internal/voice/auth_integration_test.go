@@ -60,7 +60,7 @@ func TestSecureAuthenticationAndJoinLevel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	serverDone := make(chan error, 1)
-	go func() { serverDone <- voice.ServeUDP(ctx, server, hub, voice.NewRequestCache(), authenticator) }()
+	go func() { serverDone <- voice.ServeUDP(ctx, server, hub, voice.NewRequestCache(), authenticator, nil) }()
 
 	publicKey, clientKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

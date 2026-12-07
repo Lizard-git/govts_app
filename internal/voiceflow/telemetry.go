@@ -531,11 +531,15 @@ func (e *Endpoint) Stats(now time.Time) Snapshot {
 }
 
 func (e *Endpoint) ReceivedFrames(count byte) {
+	e.ReceivedFrameGroup(count, max(1, count)-1)
+}
+
+// ReceivedFrameGroup records per-source bundle width and explicit redundant
+// copies. Multiple independent sources in one datagram are not copies.
+func (e *Endpoint) ReceivedFrameGroup(count, copies byte) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.receivedFrames = count
-	if count > 1 {
-		e.receivedCopies += uint64(count - 1)
-	}
+	e.receivedCopies += uint64(copies)
 }
 func (e *Endpoint) ActualFrames(count byte) { e.mu.Lock(); defer e.mu.Unlock(); e.actual = count }

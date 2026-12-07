@@ -545,7 +545,7 @@ func TestServeUDPRequiresAuthenticator(t *testing.T) {
 	packetConn, _ := mustPacketConn(t, conn)
 	defer packetConn.Close()
 
-	if err := ServeUDP(context.Background(), packetConn, NewHub(), NewRequestCache(), nil); err == nil {
+	if err := ServeUDP(context.Background(), packetConn, NewHub(), NewRequestCache(), nil, nil); err == nil {
 		t.Fatal("ServeUDP() accepted a nil authenticator")
 	}
 }
@@ -564,7 +564,7 @@ func TestServeUDPStopsOnContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	resultCh := make(chan error, 1)
 	go func() {
-		resultCh <- ServeUDP(ctx, packetConn, NewHub(), NewRequestCache(), authenticator)
+		resultCh <- ServeUDP(ctx, packetConn, NewHub(), NewRequestCache(), authenticator, nil)
 	}()
 
 	cancel()
@@ -591,7 +591,7 @@ func TestServeUDPReturnsClosedConnectionError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = ServeUDP(context.Background(), packetConn, NewHub(), NewRequestCache(), authenticator)
+	err = ServeUDP(context.Background(), packetConn, NewHub(), NewRequestCache(), authenticator, nil)
 	if !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("ServeUDP() error = %v, want %v", err, net.ErrClosed)
 	}
@@ -620,7 +620,7 @@ func TestServeUDPSkipsMalformedPacketAndAsksPlainClientsToUpgrade(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	resultCh := make(chan error, 1)
 	go func() {
-		resultCh <- ServeUDP(ctx, serverPacketConn, NewHub(), NewRequestCache(), authenticator)
+		resultCh <- ServeUDP(ctx, serverPacketConn, NewHub(), NewRequestCache(), authenticator, nil)
 	}()
 
 	if _, err := clientConn.Write([]byte{protocol.PacketHello}); err != nil {
