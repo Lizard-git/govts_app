@@ -17,12 +17,14 @@ const voiceRelayMaxAge = 40 * time.Millisecond
 type voiceRecipient struct {
 	id    uint64
 	epoch uint32
+	relay bool
 }
 
 type voiceRelayJob struct {
 	senderID    uint64
 	senderAddr  *net.UDPAddr
 	sourceEpoch uint32
+	queuedAt    time.Time
 	deadline    time.Time
 	recipients  []voiceRecipient
 	primary     []protocol.VoiceBundleFrame
@@ -130,7 +132,7 @@ func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, r
 	var recipients []voiceRecipient
 	for id, s := range h.sessions {
 		if id != sender.ID && s.ChannelID == sender.ChannelID && !s.Deafened && s.voiceControl != nil {
-			recipients = append(recipients, voiceRecipient{id: id, epoch: s.ReceiverEpoch})
+			recipients = append(recipients, voiceRecipient{id: id, epoch: s.ReceiverEpoch, relay: s.voiceRelay})
 		}
 	}
 	h.mu.Unlock()
@@ -143,13 +145,13 @@ func prepareVoiceRelay(h *Hub, packet protocol.VoicePacket, addr *net.UDPAddr, r
 	}, nil
 }
 
-func (job voiceRelayJob) send(conn *udp.ServerPacketConn, h *Hub, expiries *voiceRelayWriteExpiries) error {
+func (job voiceRelayJob) send(conn *udp.ServerPacketConn, h *Hub, expiries *voiceRelayWriteExpiries, batch *voiceRelayBatch) error {
 	timing := job.timing
 	fanoutStarted := timing.begin()
 	var failures []error
 	for _, recipient := range job.recipients {
 		covered := make(map[uint32]bool)
-		written, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.primary, true, job.deadline, timing, expiries)
+		written, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.primary, true, job.deadline, timing, expiries, batch)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -162,7 +164,7 @@ func (job voiceRelayJob) send(conn *udp.ServerPacketConn, h *Hub, expiries *voic
 			if covered[job.added[i].Sequence] {
 				continue
 			}
-			_, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.added[i:i+1], false, job.deadline, timing, expiries)
+			_, err := h.writeVoiceV2(conn, recipient, job.senderID, job.sourceEpoch, job.added[i:i+1], false, job.deadline, timing, expiries, batch)
 			repairs++
 			if err != nil {
 				failures = append(failures, err)
@@ -177,7 +179,7 @@ func (job voiceRelayJob) send(conn *udp.ServerPacketConn, h *Hub, expiries *voic
 	return errors.Join(failures...)
 }
 
-func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, deadline time.Time, timing *voiceTimingSample, expiries *voiceRelayWriteExpiries) ([]uint32, error) {
+func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, senderID uint64, epoch uint32, frames []protocol.VoiceBundleFrame, primary bool, deadline time.Time, timing *voiceTimingSample, expiries *voiceRelayWriteExpiries, batch *voiceRelayBatch) ([]uint32, error) {
 	id := target.id
 	waitStarted := timing.begin()
 	h.mu.RLock()
@@ -255,6 +257,18 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, se
 		}
 	}
 	flow.ActualFrames(byte(len(frames)))
+	if batch != nil && target.relay {
+		h.mu.Unlock()
+		mask := byte(1<<len(frames)) - 1
+		if primary {
+			mask >>= 1
+		}
+		batch.add(target, voiceRelayEntry{
+			group:    protocol.VoiceRelayGroup{SenderID: senderID, SourceEpoch: epoch, Frames: frames, RedundantMask: mask},
+			deadline: deadline, timing: timing, primary: primary,
+		})
+		return voiceFrameSequences(frames), nil
+	}
 	control.lastDatagram++
 	sequence := control.lastDatagram
 	packet, err := protocol.NewVoiceBundleV2Packet(senderID, protocol.VoiceBundleV2{DatagramSequence: sequence, SourceEpoch: epoch, ReceiverEpoch: recipient.ReceiverEpoch, Frames: frames}, false)
@@ -287,9 +301,13 @@ func (h *Hub) writeVoiceV2(conn *udp.ServerPacketConn, target voiceRecipient, se
 		}
 	}
 	flow.Sent(sequence, err == nil, primary, time.Now())
+	return voiceFrameSequences(frames), err
+}
+
+func voiceFrameSequences(frames []protocol.VoiceBundleFrame) []uint32 {
 	written := make([]uint32, 0, len(frames))
 	for _, f := range frames {
 		written = append(written, f.Sequence)
 	}
-	return written, err
+	return written
 }

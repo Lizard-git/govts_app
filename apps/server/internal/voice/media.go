@@ -18,7 +18,7 @@ func HandleVoicePacket(
 	if err != nil || len(job.recipients) == 0 {
 		return err
 	}
-	return job.send(conn, hub, nil)
+	return job.send(conn, hub, nil, nil)
 }
 
 func FindRecipients(hub *Hub, packet protocol.VoicePacket) ([]Session, error) {

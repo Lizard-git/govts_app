@@ -69,8 +69,13 @@ const (
 
 	PacketFileAccessRequest
 	PacketFileAccessAck
+	PacketVoiceRelay // downstream voice from multiple sources to one recipient
 	PacketEnd
 )
+
+// HeartbeatVoiceRelay uses a bit outside the heartbeat's 30-bit loss sample.
+// Older servers ignore it when unpacking the window.
+const HeartbeatVoiceRelay uint32 = 1 << 31
 
 type VoicePacket struct {
 	Type      uint8

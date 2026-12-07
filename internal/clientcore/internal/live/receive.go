@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"math/bits"
 	"net"
 	"time"
 
@@ -82,22 +83,38 @@ func ReceiveLoop(
 			}
 			// One transport stream spans all speakers; frame sequences are independent.
 			state.RecordVoiceDatagram(generation, bundle.DatagramSequence, byte(len(bundle.Frames)))
-			if !state.VoiceBundleAllowed(generation, packet.SessionID, bundle) {
-				state.RequestVoiceResync(generation)
+			group := protocol.VoiceRelayGroup{SenderID: packet.SessionID, SourceEpoch: bundle.SourceEpoch,
+				Frames: bundle.Frames, RedundantMask: byte(1<<(len(bundle.Frames)-1)) - 1}
+			if err := receiveVoiceGroup(ctx, encodedCh, state, generation, bundle.DatagramSequence, bundle.ReceiverEpoch, group, time.Now()); err != nil {
+				return err
+			}
+		case protocol.PacketVoiceRelay:
+			receiverEpoch, groups, err := protocol.DecodeVoiceRelayPacket(packet)
+			if err != nil {
+				if state != nil {
+					state.RecordVoiceProtocolDrop(generation)
+				}
+				rejected.RecordKind("malformed_packet", err, conn.RemoteAddr())
 				continue
 			}
-			identity := audio.VoiceIdentity{Generation: generation, SourceEpoch: bundle.SourceEpoch, ReceiverEpoch: bundle.ReceiverEpoch}
-			batch := make([]audio.MediaFrame, 0, len(bundle.Frames))
+			if state == nil {
+				continue
+			}
+			current, id := state.SessionIdentity()
+			if current != generation || id != packet.SessionID {
+				continue
+			}
+			var largestGroup, copies byte
+			for _, group := range groups {
+				largestGroup = max(largestGroup, byte(len(group.Frames)))
+				copies += byte(bits.OnesCount8(group.RedundantMask))
+			}
+			state.recordVoiceDatagram(generation, packet.Sequence, copies, largestGroup)
 			arrival := time.Now()
-			for i, f := range bundle.Frames {
-				batch = append(batch, audio.MediaFrame{DatagramSequence: bundle.DatagramSequence, ArrivedAt: arrival, Redundant: i < len(bundle.Frames)-1, Voice: identity, SenderID: packet.SessionID, Sequence: f.Sequence, Data: f.Payload, Duration: frameDuration})
-			}
-			frame := batch[0]
-			if len(batch) > 1 {
-				frame = audio.MediaFrame{Batch: batch}
-			}
-			if err := sendMediaFrame(ctx, encodedCh, frame); err != nil {
-				return err
+			for _, group := range groups {
+				if err := receiveVoiceGroup(ctx, encodedCh, state, generation, packet.Sequence, receiverEpoch, group, arrival); err != nil {
+					return err
+				}
 			}
 
 		default:
@@ -108,6 +125,26 @@ func ReceiveLoop(
 			}
 		}
 	}
+}
+
+func receiveVoiceGroup(ctx context.Context, out chan<- audio.MediaFrame, state *State, generation uint64, sequence, receiverEpoch uint32, group protocol.VoiceRelayGroup, arrival time.Time) error {
+	if !state.VoiceBundleAllowed(generation, group.SenderID, protocol.VoiceBundleV2{
+		DatagramSequence: sequence, SourceEpoch: group.SourceEpoch, ReceiverEpoch: receiverEpoch,
+	}) {
+		state.RequestVoiceResync(generation)
+		return nil
+	}
+	identity := audio.VoiceIdentity{Generation: generation, SourceEpoch: group.SourceEpoch, ReceiverEpoch: receiverEpoch}
+	batch := make([]audio.MediaFrame, 0, len(group.Frames))
+	for i, frame := range group.Frames {
+		batch = append(batch, audio.MediaFrame{DatagramSequence: sequence, ArrivedAt: arrival,
+			Redundant: group.RedundantMask&(1<<i) != 0, Voice: identity, SenderID: group.SenderID,
+			Sequence: frame.Sequence, Data: frame.Payload, Duration: frameDuration})
+	}
+	if len(batch) == 1 {
+		return sendMediaFrame(ctx, out, batch[0])
+	}
+	return sendMediaFrame(ctx, out, audio.MediaFrame{Batch: batch})
 }
 
 func sendMediaFrame(

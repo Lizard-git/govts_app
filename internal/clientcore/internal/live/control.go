@@ -191,7 +191,7 @@ func heartbeatProbe(ctx context.Context, conn *udp.ClientPacketConn, state *Stat
 	started := time.Now()
 	count, end := state.VoiceSentInWindow()
 	// The 30-second range uses 16 bits for the final sequence and 14 for its size.
-	window := uint32(end)<<14 | uint32(count)
+	window := protocol.HeartbeatVoiceRelay | uint32(end)<<14 | uint32(count)&0x3fff
 	attempts := 0
 	response, err := doRequestAttempts(ctx, conn, state, protocol.VoicePacket{Type: protocol.PacketHeartbeat, Sequence: window}, attemptTimeout, heartbeatAttempts, func() error { attempts++; return nil })
 	if err != nil {
