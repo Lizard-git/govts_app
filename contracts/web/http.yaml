@@ -41,7 +41,17 @@ paths:
       description: >-
         Send the sign-in form advertised by /api/config. In nickname mode the
         gateway issues a persistent browser identity cookie and reuses it for future
-        logins. Sonoryx connects asynchronously. Open /api/events for connection status.
+        logins, and connects to Sonoryx with the server password typed on the form, as
+        the desktop client does: Sonoryx checks it. The gateway waits up to seven
+        seconds for the first admission and answers 401 when Sonoryx refuses the
+        password; the identity cookie is still issued so a retry reuses the identity.
+        After three refused passwords a client address (IPv6: its /64) waits 30 s,
+        doubled on each further refusal up to 15 min; once the gateway-wide allowance
+        of about ten refused passwords a minute is spent, addresses that already failed
+        wait 30 s. One password per address is checked at a time. A page that leaves
+        before the answer gets no session.
+        Invite mode connects with the operator's serverPasswordEnv. Otherwise Sonoryx
+        connects asynchronously. Open /api/events for connection status.
       parameters:
         - $ref: '#/components/parameters/Origin'
       requestBody:
@@ -55,6 +65,7 @@ paths:
                   required: [nickname]
                   properties:
                     nickname: { type: string, minLength: 1, maxLength: 64, description: At most 64 UTF-8 bytes after NFKC normalization. }
+                    password: { type: string, format: password, maxLength: 256, description: Sonoryx server password; omit or leave empty for an open server. At most 256 UTF-8 bytes. }
                 - type: object
                   additionalProperties: false
                   required: [account, accessCode]
@@ -75,8 +86,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Session'
+        '401':
+          description: >-
+            Wrong access code in invite mode, or Sonoryx refused the server password
+            in nickname mode ("Неверный пароль сервера", "Для входа на сервер нужен пароль").
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
           description: The account already has a session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: >-
+            Too many sign-in attempts from the address or the gateway, or, in nickname
+            mode, too many refused server passwords; Retry-After then gives the wait in seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -331,7 +361,10 @@ paths:
       security: [{ webSession: [] }]
       responses:
         '200':
-          description: Current gain, voice gate, RNNoise, cue and join/leave announcement settings
+          description: >-
+            Current gain, voice gate, RNNoise, sound pack, cue and join/leave announcement settings.
+            soundCues maps each button cue ID (mic-off, mic-on, speaker-off, speaker-on, away,
+            returned, message-sent, screen-start, screen-stop, channel) to whether it plays.
         default:
           $ref: '#/components/responses/Problem'
     post:
@@ -348,10 +381,10 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage, cueJoin, cueLeave] }
+                name: { enum: [gain, noise, noiseSensitivity, vad, vadMode, vadSensitivity, soundVolume, soundPack, muteOnAway, deafenOnAway, announceJoin, announceLeave, announceAway, announceReturned, announceVoice, announceLanguage, cueJoin, cueLeave, soundCue] }
                 enabled: { type: boolean }
                 number: { type: number }
-                choice: { type: string }
+                choice: { type: string, description: For soundCue the cue ID, sent together with enabled. }
       responses:
         '204':
           description: Audio setting applied and saved
@@ -367,6 +400,48 @@ paths:
       responses:
         '204':
           description: Phrases queued; they play over the next few seconds
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/audio/sound-preview:
+    post:
+      operationId: previewSounds
+      summary: Play every cue of the selected sound pack into the session's audio
+      description: Shares the running preview with the announcement preview; a new preview replaces it.
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          description: Cues queued; they play over the next few seconds
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/audio/message-cue:
+    post:
+      operationId: playMessageCue
+      summary: Play the incoming message cue
+      description: >-
+        The page reports a new message from someone else, as the desktop chat store does.
+        Cues less than one second apart play once.
+      security: [{ webSession: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Origin'
+      responses:
+        '204':
+          description: Cue queued
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/stats:
+    get:
+      operationId: getConnectionStats
+      summary: Link statistics between the gateway and Sonoryx
+      description: >-
+        The fields of the desktop ConnectionStatsDTO the status popup reads: ping,
+        datagram loss, voice frames per packet and the 30-second recovery counters.
+        They describe the gateway's UDP leg, not the browser's WebRTC leg.
+      security: [{ webSession: [] }]
+      responses:
+        '200':
+          description: Current statistics
         default:
           $ref: '#/components/responses/Problem'
   /api/moderation:
@@ -447,7 +522,12 @@ paths:
               type: object
               required: [operation]
               properties:
-                operation: { enum: [accounts, permission, join-level, ban, audit, create-channel, update-channel, delete-channel, delete-account] }
+                operation:
+                  enum: [accounts, permission, join-level, ban, audit, create-channel, update-channel, delete-channel, delete-account, channel-join-level, server-password, set-server-password]
+                  description: >-
+                    server-password answers next "1" while a password protects the server;
+                    set-server-password takes password (empty clears it). Both are owner-only on the server.
+                password: { type: string, format: password, maxLength: 256, description: Only for set-server-password. }
                 cursor: { type: string }
                 id: { type: string }
                 permission: { enum: [1, 2, 4, 8] }

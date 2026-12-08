@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
+import { useLocale } from "../../i18n/Locale";
 
-interface ScreenTileProps {
-  owner: string;
-  own: boolean;
-  advertised: boolean;
-  canWatch: boolean;
-  preview?: MediaStream;
-  onWatch?: () => void;
-}
+// Screen shares on the stage use the desktop card (stage-screen-card). The
+// desktop opens a stream in its own window; the browser shows it in the stage.
 
-export function ScreenTile({ owner, own, advertised, canWatch, preview, onWatch }: ScreenTileProps) {
-  const title = own ? "Твоя демонстрация" : "Демонстрация · " + owner;
-  return <li className="stage-screen-tile" aria-label={title}>
-    {preview ? <ScreenVideo stream={preview} own={own} title={title} /> : <span className="stage-screen-icon"><Icon name="screen" /></span>}
-    <strong title={title}>{title}</strong>
-    {own ? <span className="stage-screen-state">{advertised ? "Ты показываешь экран" : "Подключение трансляции…"}</span>
-      : canWatch ? <button type="button" onClick={onWatch}>Смотреть</button>
-          : <span className="stage-screen-state">Просмотр недоступен</span>}
-  </li>;
+export function ScreenStageTile({ owner, own, advertised, canWatch, preview, onWatch }: {
+  owner: string; own: boolean; advertised: boolean; canWatch: boolean; preview?: MediaStream; onWatch?: () => void;
+}) {
+  const { m, w } = useLocale();
+  const name = own ? w.screen.own : m.screen.tileName(owner);
+  return <div className="stage-participant-group">
+    <div className="stage-screen stage-screen-card" aria-label={own ? w.screen.own : m.screen.card(owner)}>
+      {preview ? <div className="stage-screen-preview"><ScreenVideo stream={preview} own title={m.screen.selfPreview} /></div>
+        : <span className="stage-screen-icon"><Icon name="screen" /></span>}
+      <span className="stage-screen-name" title={name}>{name}</span>
+      {own ? <span className="stage-state-label">{advertised ? m.screen.live : w.screen.starting}</span>
+        : canWatch ? <button type="button" onClick={onWatch}>{m.screen.watch}</button>
+          : <span className="stage-state-label">{w.screen.unavailable}</span>}
+    </div>
+  </div>;
 }
 
 export function ScreenViewer({ current, streams, preview, onWatch, onClose }: {
@@ -28,10 +29,11 @@ export function ScreenViewer({ current, streams, preview, onWatch, onClose }: {
   onWatch: (id: string) => void;
   onClose: () => void;
 }) {
+  const { m, w } = useLocale();
   const panel = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  const [fullscreenError, setFullscreenError] = useState("");
-  const title = "Демонстрация · " + current.owner;
+  const [notice, setNotice] = useState("");
+  const title = m.screen.tile(current.owner);
 
   useEffect(() => {
     const changed = () => setFullscreen(!!panel.current && panel.current === document.fullscreenElement);
@@ -42,31 +44,30 @@ export function ScreenViewer({ current, streams, preview, onWatch, onClose }: {
   async function toggleFullscreen() {
     const element = panel.current;
     if (!element) return;
-    setFullscreenError("");
+    setNotice("");
     try {
       if (document.fullscreenElement === element) await document.exitFullscreen();
       else await element.requestFullscreen();
     } catch {
-      setFullscreenError("Не удалось переключить полноэкранный режим");
+      setNotice(w.screen.fullscreenFailed);
     }
   }
 
-  const fullscreenLabel = fullscreen ? "Выйти из полноэкранного режима" : "На весь экран";
-  return <section className="screen-viewer" ref={panel} aria-label={title}>
-    <header className="screen-viewer-header">
-      <strong title={title}>{title}</strong>
-      {streams.length > 1 && <select value={current.id} title="Выбрать трансляцию" aria-label="Выбрать трансляцию"
-        onChange={(event) => onWatch(event.target.value)}>
+  const fullscreenLabel = fullscreen ? w.screen.exitFullscreen : m.screen.fullscreen;
+  return <section className="web-screen-viewer" ref={panel} aria-label={title}>
+    <header className="screen-viewer-toolbar">
+      <div><strong title={title}>{title}</strong><span>{preview ? m.screen.live : m.screen.connecting}</span></div>
+      {streams.length > 1 && <select value={current.id} title={w.screen.choose} aria-label={w.screen.choose} onChange={(event) => onWatch(event.target.value)}>
         {streams.map(({ id, owner }) => <option key={id} value={id}>{owner}</option>)}
       </select>}
-      {document.fullscreenEnabled && <button type="button" aria-label={fullscreenLabel} title={fullscreenLabel}
-        onClick={() => void toggleFullscreen()}><Icon name={fullscreen ? "minimize" : "maximize"} /></button>}
-      <button type="button" aria-label="Закрыть просмотр" title="Закрыть просмотр" onClick={onClose}><Icon name="close" /></button>
+      {document.fullscreenEnabled && <button type="button" aria-label={fullscreenLabel} title={fullscreenLabel} onClick={() => void toggleFullscreen()}>
+        <Icon name={fullscreen ? "exitFullscreen" : "fullscreen"} /></button>}
+      <button type="button" aria-label={m.screen.close} title={m.screen.close} onClick={onClose}><Icon name="close" /></button>
     </header>
-    <div className="screen-viewer-media">
+    <div className="web-screen-media">
       {preview ? <ScreenVideo stream={preview} own={false} title={title} />
-        : <div className="screen-viewer-loading" role="status"><Icon name="screen" />Подключение к демонстрации…</div>}
-      {fullscreenError && <p className="notice screen-viewer-notice" role="status">{fullscreenError}</p>}
+        : <div className="web-screen-loading" role="status"><span className="connection-progress-dot" aria-hidden="true" />{w.screen.loading}</div>}
+      {notice && <p className="web-screen-notice" role="status">{notice}</p>}
     </div>
   </section>;
 }

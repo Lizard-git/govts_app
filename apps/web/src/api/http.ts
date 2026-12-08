@@ -1,4 +1,4 @@
-import type { LoginInput, LoginMode, WebSession } from "./types";
+import type { ConnectionStats, LoginInput, LoginMode, WebSession } from "./types";
 
 export class APIError extends Error {
   constructor(readonly status: number, message: string) {
@@ -28,5 +28,7 @@ export const login = (input: LoginInput) =>
 export const logout = () => request<void>("/api/session", { method: "DELETE", signal: AbortSignal.timeout(8000) });
 export const answerOffer = (offer: RTCSessionDescriptionInit, signal: AbortSignal) =>
   post<RTCSessionDescriptionInit>("/api/webrtc/offer", offer, signal);
+
+export const stats = (signal?: AbortSignal) => request<ConnectionStats>("/api/stats", { signal });
 
 export const messageFor = (error: unknown) => error instanceof Error ? error.message : "Ошибка подключения";

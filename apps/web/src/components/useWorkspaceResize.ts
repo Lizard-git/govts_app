@@ -4,8 +4,8 @@ import { defaultWorkspaceWidths, workspaceWidths, type WorkspaceSide, type Works
 
 const storageKey = "sonoryx.web.workspace-widths";
 const panels = {
-  browser: { id: "channel-browser-pane", label: "Ширина списка каналов", direction: 1 },
-  chat: { id: "chat-pane", label: "Ширина чата", direction: -1 },
+  browser: { id: "channel-browser-pane", direction: 1 },
+  chat: { id: "server-content-pane", direction: -1 },
 } as const;
 
 function readWidths(): WorkspaceWidths {
@@ -22,7 +22,7 @@ function saveWidths(widths: WorkspaceWidths) {
   try { localStorage.setItem(storageKey, JSON.stringify(widths)); } catch { /* Keep this tab's widths. */ }
 }
 
-export function useWorkspaceResize() {
+export function useWorkspaceResize(labels: { browser: string; chat: string; pixels: (value: number) => string }) {
   const layoutRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ side: WorkspaceSide; pointerId: number; startX: number; startWidth: number }>();
   const [resizing, setResizing] = useState(false);
@@ -61,12 +61,12 @@ export function useWorkspaceResize() {
     role: "separator" as const,
     tabIndex: 0,
     "aria-orientation": "vertical" as const,
-    "aria-label": panels[side].label,
+    "aria-label": labels[side],
     "aria-controls": panels[side].id,
     "aria-valuemin": Math.round(minimums[side]),
     "aria-valuemax": Math.round(maximums[side]),
     "aria-valuenow": Math.round(widths[side]),
-    "aria-valuetext": `${Math.round(widths[side])} пикселей`,
+    "aria-valuetext": labels.pixels(Math.round(widths[side])),
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || drag.current) return;
       event.preventDefault();

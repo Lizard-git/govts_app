@@ -30,6 +30,10 @@ export interface Snapshot {
   status: Status;
   error?: string;
   serverName: string;
+  serverVersion: string;
+  defaultChannelId: string;
+  // The viewer's own access level; sent to administrators only.
+  joinLevel: number;
   revision: string;
   chatRevision: string;
   sessionId: string;
@@ -116,4 +120,23 @@ export interface WebSession {
 }
 
 export type LoginMode = "nickname" | "invite";
-export type LoginInput = { nickname: string } | { account: string; accessCode: string };
+export type LoginInput = { nickname: string; password?: string } | { account: string; accessCode: string };
+
+// The gateway's Sonoryx link, in the shape of the desktop ConnectionStatsDTO.
+export interface VoiceDirection { known: boolean; desired: number; allowed: number; actual: number; reason: number; limited: boolean; restored: number; late: number; plc: number }
+export interface ConnectionStats {
+  sessionId: string;
+  status: Status;
+  pingMs: number;
+  pingVariationMs: number;
+  pingAvailable: boolean;
+  pingVariationAvailable: boolean;
+  incomingLoss: number;
+  incomingKnown: boolean;
+  outgoingLoss: number;
+  outgoingKnown: boolean;
+  lossBurstsSingle: number;
+  lossBurstsDouble: number;
+  lossBurstsLong: number;
+  voice: { incoming: VoiceDirection; outgoing: VoiceDirection };
+}

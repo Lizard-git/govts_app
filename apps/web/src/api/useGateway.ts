@@ -47,7 +47,8 @@ export function useGateway(session: WebSession, expired: () => void, onMemberJoi
 
     const open = () => {
       const url = new URL("/api/events", window.location.href);
-      url.protocol = "wss:";
+      // Production is HTTPS only; plain ws: serves the local http://localhost dev proxy.
+      url.protocol = window.location.protocol === "http:" ? "ws:" : "wss:";
       const ws = new WebSocket(url);
       socket.current = ws;
       openingTimer = window.setTimeout(() => ws.close(), 6000);

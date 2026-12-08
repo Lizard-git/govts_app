@@ -17,6 +17,10 @@ var administration = map[string]protocol.AdminOperation{
 	"ban": protocol.AdminSetBan, "audit": protocol.AdminAudit,
 	"create-channel": protocol.AdminCreateChannel, "update-channel": protocol.AdminUpdateChannel,
 	"delete-channel": protocol.AdminDeleteChannel, "delete-account": protocol.AdminDeleteAccount,
+	"channel-join-level": protocol.AdminSetChannelJoinLevel,
+	// server-password answers next "1" while a password protects the server;
+	// the password itself is never returned.
+	"server-password": protocol.AdminServerPassword, "set-server-password": protocol.AdminSetServerPassword,
 }
 
 type channelSettings struct {
@@ -72,6 +76,7 @@ func (h *handler) admin(w http.ResponseWriter, r *http.Request) {
 		Enabled    bool             `json:"enabled"`
 		Level      uint16           `json:"level"`
 		Reason     string           `json:"reason"`
+		Password   string           `json:"password"`
 		Channel    *channelSettings `json:"channel"`
 	}
 	if !readJSON(w, r, 8192, &input) {
@@ -84,7 +89,13 @@ func (h *handler) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	request := protocol.AdminRequest{Operation: operation, Permission: input.Permission, Enabled: input.Enabled, Level: input.Level, Reason: input.Reason}
 	var err error
-	request.Cursor, err = parseAdminID(input.Cursor)
+	if input.Password != "" && operation != protocol.AdminSetServerPassword {
+		err = errCommand
+	}
+	request.Password = input.Password
+	if err == nil {
+		request.Cursor, err = parseAdminID(input.Cursor)
+	}
 	if err == nil {
 		request.TargetID, err = parseAdminID(input.ID)
 	}

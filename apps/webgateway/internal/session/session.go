@@ -49,10 +49,50 @@ type Session struct {
 	// previewCancel stops the running announcement preview. Guarded by previewMu.
 	previewMu     sync.Mutex
 	previewCancel context.CancelFunc
+
+	// switchMu orders microphone and speaker switches with their cues, as the
+	// desktop buttons do.
+	switchMu sync.Mutex
+
+	// released is set when Manager.Refused or Abandon freed the account slot
+	// before run ended. Guarded by manager.mu.
+	released bool
+
+	cueMu          sync.Mutex
+	lastMessageCue time.Time
 }
 
 func (s *Session) Context() context.Context { return s.ctx }
 func (s *Session) Logout()                  { s.cancel() }
+
+// AwaitAdmission waits until Sonoryx accepts or refuses this session's first
+// connection, or until ctx ends. Only a refused server password is an error:
+// a slow network or any other failure is shown in the workspace instead.
+func (s *Session) AwaitAdmission(ctx context.Context) error {
+	views, unwatch := s.Core.Subscribe(ctx)
+	defer unwatch()
+	for {
+		if s.Core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected {
+			return nil
+		}
+		switch last := s.Core.LastError(); {
+		case strings.Contains(last, "server-password-required"):
+			return ErrServerPasswordRequired
+		case strings.Contains(last, "server-password-incorrect"):
+			return ErrServerPassword
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.ctx.Done():
+			return ErrExpired
+		case _, ok := <-views:
+			if !ok {
+				return nil
+			}
+		}
+	}
+}
 
 func (s *Session) scheduleIdle(deadline time.Time) {
 	s.idleGeneration++
@@ -133,7 +173,7 @@ func (s *Session) run() {
 	s.audioMu.Unlock()
 	_ = s.Core.Close(context.Background())
 	s.manager.mu.Lock()
-	delete(s.manager.byAccount, s.account)
+	s.manager.finishLocked(s)
 	s.manager.mu.Unlock()
 }
 
@@ -160,7 +200,7 @@ func (s *Session) ConnectionError() string {
 	case strings.Contains(last, "server is full"), strings.Contains(last, "too many sessions"):
 		return "Сервер Sonoryx достиг своего лимита подключений. Повторите позже"
 	case strings.Contains(last, "password"):
-		return "Сервер Sonoryx отклонил пароль шлюза. Обратитесь к оператору"
+		return "Сервер Sonoryx отклонил пароль. Войдите заново с действующим паролем"
 	default:
 		return "Сервер Sonoryx отклонил подключение или связь завершилась"
 	}
@@ -172,6 +212,9 @@ func (s *Session) Join(ctx context.Context, id domain.ChannelID) error {
 	return s.Core.JoinChannel(ctx, id)
 }
 func (s *Session) Mute(value bool) error {
+	s.switchMu.Lock()
+	defer s.switchMu.Unlock()
+	before, _ := s.Core.AudioSwitches()
 	// Core also checks its capture epoch for samples already handed to it.
 	if value {
 		s.bridge.Mute(true)
@@ -182,9 +225,57 @@ func (s *Session) Mute(value bool) error {
 	if !value {
 		s.bridge.Mute(false)
 	}
+	if before != value {
+		if value {
+			s.Core.PlayCue(clientcore.NotificationMicMuted)
+		} else {
+			s.Core.PlayCue(clientcore.NotificationMicUnmuted)
+		}
+	}
 	return nil
 }
-func (s *Session) Deafen(value bool) error { return s.Core.SetDeafened(value) }
+
+// Deafen plays the speaker cue as the desktop does: before cutting playback
+// it waits out the cue, after restoring playback it plays the cue.
+func (s *Session) Deafen(value bool) error {
+	s.switchMu.Lock()
+	defer s.switchMu.Unlock()
+	_, before := s.Core.AudioSwitches()
+	if before != value && value {
+		s.Core.PlayCue(clientcore.NotificationSpeakerMuted)
+		if lead := s.Core.CueLead(clientcore.NotificationSpeakerMuted); lead > 0 {
+			select {
+			case <-time.After(lead):
+			case <-s.ctx.Done():
+				return ErrExpired
+			}
+		}
+	}
+	if err := s.Core.SetDeafened(value); err != nil {
+		return err
+	}
+	if before != value && !value {
+		s.Core.PlayCue(clientcore.NotificationSpeakerUnmuted)
+	}
+	return nil
+}
+
+// MessageReceived plays the incoming message cue. The page finds new
+// messages, as the desktop chat store does. Cues closer than messageCueGap
+// play once, so a burst of messages or a busy page rings a single time.
+func (s *Session) MessageReceived() {
+	s.cueMu.Lock()
+	now := time.Now()
+	if now.Sub(s.lastMessageCue) < messageCueGap {
+		s.cueMu.Unlock()
+		return
+	}
+	s.lastMessageCue = now
+	s.cueMu.Unlock()
+	s.Core.MessageReceived()
+}
+
+const messageCueGap = time.Second
 
 func (s *Session) Offer(ctx context.Context, offer webrtc.SessionDescription) (webrtc.SessionDescription, error) {
 	if err := webrtcaudio.ValidateOffer(offer); err != nil {
