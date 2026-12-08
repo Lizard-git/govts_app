@@ -11,6 +11,7 @@ const ru = {
     accessCode: "Код доступа",
     accessCodePlaceholder: "Код, выданный оператором",
     nicknameTooLong: "Никнейм должен быть не длиннее 64 байт",
+    passwordTooLong: "Пароль сервера должен быть не длиннее 256 байт",
     remember: "Запомнить никнейм",
     rememberHint: "Никнейм сохраняется в этом браузере. Пароль не сохраняется.",
     webTitle: "Веб-версия",
@@ -57,6 +58,9 @@ const ru = {
     lobbyNote: "Настройки звука появятся после входа на сервер: они хранятся на веб-шлюзе для вашего профиля.",
     statsNote: "Показатели канала между веб-шлюзом и сервером Sonoryx.",
   },
+  admin: {
+    removePasswordConfirm: "Удалить пароль сервера? После этого войти на сервер сможет любой, кто знает его адрес.",
+  },
   screen: {
     own: "Ваша демонстрация",
     starting: "Подключение трансляции…",
@@ -90,6 +94,7 @@ const en: WebMessages = {
     accessCode: "Access code",
     accessCodePlaceholder: "Code issued by the operator",
     nicknameTooLong: "The nickname must be 64 bytes or shorter",
+    passwordTooLong: "The server password must be at most 256 bytes",
     remember: "Remember nickname",
     rememberHint: "The nickname is kept in this browser. The password is never stored.",
     webTitle: "Web version",
@@ -136,6 +141,9 @@ const en: WebMessages = {
     lobbyNote: "Audio settings appear after you join a server: the web gateway keeps them for your profile.",
     statsNote: "Link between the web gateway and the Sonoryx server.",
   },
+  admin: {
+    removePasswordConfirm: "Remove the server password? Anyone who knows the server address will then be able to join.",
+  },
   screen: {
     own: "Your screen share",
     starting: "Starting the stream…",
@@ -167,6 +175,7 @@ const ky: WebMessages = {
     accessCode: "Кирүү коду",
     accessCodePlaceholder: "Оператор берген код",
     nicknameTooLong: "Никнейм 64 байттан ашпашы керек",
+    passwordTooLong: "Сервердин сырсөзү 256 байттан ашпашы керек",
     remember: "Никнеймди эстеп калуу",
     rememberHint: "Никнейм ушул браузерде сакталат. Сырсөз сакталбайт.",
     webTitle: "Веб-версия",
@@ -212,6 +221,9 @@ const ky: WebMessages = {
     shortcut: (keys: string, action: string) => `${keys} — ${action}`,
     lobbyNote: "Үн жөндөөлөрү серверге киргенден кийин чыгат: веб-шлюз аларды профилиңиз үчүн сактайт.",
     statsNote: "Веб-шлюз менен Sonoryx серверинин ортосундагы байланыш.",
+  },
+  admin: {
+    removePasswordConfirm: "Сервердин сырсөзүн өчүрөсүзбү? Андан кийин сервердин дарегин билген ар бир адам кире алат.",
   },
   screen: {
     own: "Сиздин көрсөтүү",

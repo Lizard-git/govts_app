@@ -173,6 +173,8 @@ export function ChatPanel({ target, title, userId, localName, revision, send, ac
     if (!controller || controller.signal.aborted || updating.current) return;
     updating.current = true;
     lastRefresh.current = Date.now();
+    // One cue and one notification per sweep, for the newest message, however many pages it read.
+    let newest: ChatMessage | undefined;
     try {
       do {
         dirty.current = false;
@@ -184,7 +186,7 @@ export function ChatPanel({ target, title, userId, localName, revision, send, ac
           if (BigInt(page.cursor) > BigInt(cursor)) messageCursor.current = page.cursor;
           if (page.messages.length) setMessages((current) => merge(current, page.messages));
           const fresh = [...page.messages].reverse().find((message) => !message.deleted && message.senderId !== userId && BigInt(message.id) > BigInt(cursor));
-          if (fresh) incoming.current?.(fresh);
+          if (fresh) newest = fresh;
           more = page.hasMore && cursor !== messageCursor.current;
         } while (more);
         do {
@@ -196,6 +198,7 @@ export function ChatPanel({ target, title, userId, localName, revision, send, ac
           more = page.hasMore && cursor !== changeCursor.current;
         } while (more);
       } while (dirty.current && !controller.signal.aborted);
+      if (newest && !controller.signal.aborted) incoming.current?.(newest);
     } catch (reason) {
       if (!controller.signal.aborted) setError(messageFor(reason));
     } finally {

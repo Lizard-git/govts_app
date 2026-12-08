@@ -91,7 +91,7 @@ export function AdminPanel({ view }: { view: Snapshot }) {
 }
 
 function ServerPasswordSection() {
-  const { m } = useLocale();
+  const { m, w } = useLocale();
   const { error, busy, run } = useStatus();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [password, setPassword] = useState("");
@@ -123,7 +123,7 @@ function ServerPasswordSection() {
     {saved && <p className="device-hint" role="status">{m.admin.passwordSaved}</p>}
     <div className="admin-list-actions">
       <button type="submit" className="primary-button" disabled={busy || enabled === null || !password || password !== confirmation || tooLong}>{m.admin.save}</button>
-      {enabled && <button type="button" className="secondary-button danger-button" disabled={busy} onClick={() => save("")}>{m.admin.removePassword}</button>}
+      {enabled && <button type="button" className="secondary-button danger-button" disabled={busy} onClick={() => { if (window.confirm(w.admin.removePasswordConfirm)) save(""); }}>{m.admin.removePassword}</button>}
     </div>
   </form>;
 }

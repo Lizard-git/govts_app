@@ -53,15 +53,17 @@ type Session struct {
 	// switchMu orders microphone and speaker switches with their cues, as the
 	// desktop buttons do.
 	switchMu sync.Mutex
-	done     chan struct{}
+
+	// released is set when Manager.Refused or Abandon freed the account slot
+	// before run ended. Guarded by manager.mu.
+	released bool
+
+	cueMu          sync.Mutex
+	lastMessageCue time.Time
 }
 
 func (s *Session) Context() context.Context { return s.ctx }
 func (s *Session) Logout()                  { s.cancel() }
-
-// Done is closed once the session has released its Sonoryx connection and
-// its account slot, so the same account can log in again.
-func (s *Session) Done() <-chan struct{} { return s.done }
 
 // AwaitAdmission waits until Sonoryx accepts or refuses this session's first
 // connection, or until ctx ends. Only a refused server password is an error:
@@ -131,7 +133,6 @@ func (s *Session) Attach() (func(pageClosed bool), error) {
 }
 
 func (s *Session) run() {
-	defer close(s.done)
 	ctx := s.ctx
 	events, unsubscribe := s.Core.SubscribeEvents(ctx)
 	defer unsubscribe()
@@ -172,7 +173,7 @@ func (s *Session) run() {
 	s.audioMu.Unlock()
 	_ = s.Core.Close(context.Background())
 	s.manager.mu.Lock()
-	delete(s.manager.byAccount, s.account)
+	s.manager.finishLocked(s)
 	s.manager.mu.Unlock()
 }
 
@@ -260,8 +261,21 @@ func (s *Session) Deafen(value bool) error {
 }
 
 // MessageReceived plays the incoming message cue. The page finds new
-// messages, as the desktop chat store does.
-func (s *Session) MessageReceived() { s.Core.MessageReceived() }
+// messages, as the desktop chat store does. Cues closer than messageCueGap
+// play once, so a burst of messages or a busy page rings a single time.
+func (s *Session) MessageReceived() {
+	s.cueMu.Lock()
+	now := time.Now()
+	if now.Sub(s.lastMessageCue) < messageCueGap {
+		s.cueMu.Unlock()
+		return
+	}
+	s.lastMessageCue = now
+	s.cueMu.Unlock()
+	s.Core.MessageReceived()
+}
+
+const messageCueGap = time.Second
 
 func (s *Session) Offer(ctx context.Context, offer webrtc.SessionDescription) (webrtc.SessionDescription, error) {
 	if err := webrtcaudio.ValidateOffer(offer); err != nil {

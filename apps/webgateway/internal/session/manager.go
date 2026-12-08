@@ -42,11 +42,14 @@ type Manager struct {
 	admission    *rate.Limiter
 	registration *rate.Limiter
 
-	mu            sync.Mutex
-	closed        bool
-	byToken       map[string]*Session
-	byAccount     map[string]*Session
-	lastLogin     map[string]time.Time
+	mu        sync.Mutex
+	closed    bool
+	byToken   map[string]*Session
+	byAccount map[string]*Session
+	lastLogin map[string]time.Time
+	// closing counts sessions Refused took out of byAccount that are still
+	// closing their Sonoryx connection; they keep their place in MaxSessions.
+	closing       int
 	workers       sync.WaitGroup
 	Audio         webrtcaudio.Counters
 	LoginFailures uint64
@@ -121,7 +124,7 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 	if m.byAccount[a.ID] != nil {
 		return nil, "", ErrDuplicate
 	}
-	if len(m.byAccount) >= m.cfg.MaxSessions {
+	if len(m.byAccount)+m.closing >= m.cfg.MaxSessions {
 		return nil, "", ErrCapacity
 	}
 	now := time.Now()
@@ -148,7 +151,6 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 		Core: core, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
 		account: a.ID, token: NewToken(),
 		audioPath: a.identityPath + ".settings.json", volumeScope: hex.EncodeToString(m.cfg.Pin),
-		done: make(chan struct{}),
 	}
 	s.loadAudioProfile()
 	_ = core.SetMuted(true)
@@ -165,12 +167,46 @@ func (m *Manager) open(a Account, fresh bool, password string) (*Session, string
 }
 
 // Refused counts a login that Sonoryx turned down and lets the same account
-// try again at once: the per-address login limit still applies.
+// try again at once: the per-address login limit still applies. The refused
+// session never reached the page, so its account slot is released here rather
+// than after its Sonoryx connection has closed.
 func (m *Manager) Refused(s *Session) {
+	s.cancel()
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.LoginFailures++
 	delete(m.lastLogin, s.account)
-	m.mu.Unlock()
+	m.releaseLocked(s)
+}
+
+// Abandon closes a session whose login request ended before the page got its
+// cookie, and frees its account slot at once.
+func (m *Manager) Abandon(s *Session) {
+	s.cancel()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.releaseLocked(s)
+}
+
+// releaseLocked frees the account slot of a session that is closing. Called
+// with m.mu held.
+func (m *Manager) releaseLocked(s *Session) {
+	if m.byAccount[s.account] == s {
+		delete(m.byAccount, s.account)
+		s.released = true
+		m.closing++
+	}
+}
+
+// finishLocked forgets a session whose Sonoryx connection has closed. Called
+// with m.mu held.
+func (m *Manager) finishLocked(s *Session) {
+	if s.released {
+		m.closing--
+		s.released = false
+	} else if m.byAccount[s.account] == s {
+		delete(m.byAccount, s.account)
+	}
 }
 
 func (m *Manager) Lookup(token string) *Session {

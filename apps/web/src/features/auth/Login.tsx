@@ -43,7 +43,9 @@ export function Login({ mode, connected, notice }: { mode: LoginMode; connected:
   const [error, setError] = useState("");
   const nicknameMode = mode === "nickname";
   const tooLong = new TextEncoder().encode(nickname.trim().normalize("NFKC")).length > 64;
-  const ready = nicknameMode ? !!nickname.trim() && !tooLong : !!account.trim() && !!code.trim();
+  // Sonoryx counts the server password in UTF-8 bytes, not characters.
+  const passwordTooLong = new TextEncoder().encode(password).length > 256;
+  const ready = nicknameMode ? !!nickname.trim() && !tooLong && !passwordTooLong : !!account.trim() && !!code.trim();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -78,7 +80,7 @@ export function Login({ mode, connected, notice }: { mode: LoginMode; connected:
               <input id="display-name" autoFocus required autoComplete="nickname" maxLength={64} spellCheck={false} disabled={busy}
                 placeholder={m.connection.namePlaceholder} value={nickname} onChange={(event) => setNickname(event.target.value)} /></span></label>
             <label><span>{m.connection.password}</span><span className="connection-input"><Icon name="lock" />
-              <input id="server-password" type="password" autoComplete="current-password" maxLength={256} disabled={busy}
+              <input id="server-password" type="password" autoComplete="current-password" disabled={busy} aria-invalid={passwordTooLong || undefined}
                 placeholder={m.connection.passwordPlaceholder} value={password} onChange={(event) => setPassword(event.target.value)} /></span></label>
             <label className="connection-remember" title={w.login.rememberHint}><input type="checkbox" checked={remember} onChange={(event) => {
               setRemember(event.target.checked);
@@ -94,6 +96,7 @@ export function Login({ mode, connected, notice }: { mode: LoginMode; connected:
                 placeholder={w.login.accessCodePlaceholder} value={code} onChange={(event) => setCode(event.target.value)} /></span></label>
           </>}
           {nicknameMode && tooLong && <div className="form-error" role="alert">{w.login.nicknameTooLong}</div>}
+          {nicknameMode && passwordTooLong && <div className="form-error" role="alert">{w.login.passwordTooLong}</div>}
           {(error || notice) && <div className="form-error" role="alert">{error || notice}</div>}
           <button className="primary-button" type="submit" disabled={busy || !ready}>
             <Icon name="arrowRight" />{busy ? m.connection.connecting : m.connection.connect}

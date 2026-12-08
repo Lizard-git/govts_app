@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"uniclog.io/sonoryx/apps/webgateway/internal/config"
 	"uniclog.io/sonoryx/apps/webgateway/internal/session"
 	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
+	"uniclog.io/sonoryx/internal/clientcore"
 )
 
 const cookieName = "__Host-sonoryx"
@@ -33,6 +36,7 @@ type handler struct {
 	remote     map[string]remoteAttempt
 	nextPrune  time.Time
 	fileChunks chan struct{}
+	passwords  *passwordGuard
 }
 
 type remoteAttempt struct {
@@ -41,7 +45,7 @@ type remoteAttempt struct {
 }
 
 func New(cfg config.Config, sessions *session.Manager) http.Handler {
-	h := &handler{cfg: cfg, sessions: sessions, attempts: rate.NewLimiter(5, 25), remote: make(map[string]remoteAttempt), fileChunks: make(chan struct{}, 8)}
+	h := &handler{cfg: cfg, sessions: sessions, attempts: rate.NewLimiter(5, 25), remote: make(map[string]remoteAttempt), fileChunks: make(chan struct{}, 8), passwords: newPasswordGuard()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/config", h.publicConfig)
 	mux.HandleFunc("GET /api/session", h.current)
@@ -153,16 +157,26 @@ func (h *handler) current(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, http.StatusOK, h.view())
 	}
 }
+
+// clientHost keys rate limits by client address; IPv6 clients by their /64.
+func clientHost(remote string) (string, bool) {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return "", false
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		host = ip.Mask(net.CIDRMask(64, 128)).String()
+	}
+	return host, true
+}
+
 func (h *handler) allowLogin(remote string) bool {
 	if !h.attempts.Allow() {
 		return false
 	}
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
+	host, ok := clientHost(remote)
+	if !ok {
 		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-		host = ip.Mask(net.CIDRMask(64, 128)).String()
 	}
 	now := time.Now()
 	h.remoteMu.Lock()
@@ -219,11 +233,28 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		if cookie, cookieErr := r.Cookie(browserCookieName); cookieErr == nil {
 			previous = cookie.Value
 		}
+		host, _ := clientHost(r.RemoteAddr)
+		if wait := h.passwords.begin(host, time.Now()); wait > 0 {
+			seconds := int((wait + time.Second - 1) / time.Second)
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			fail(w, http.StatusTooManyRequests, fmt.Sprintf("Слишком много неверных паролей сервера. Повторите через %d с", seconds))
+			return
+		}
 		var s *session.Session
 		s, token, browserToken, err = h.sessions.LoginNickname(request.Nickname, request.Password, previous)
 		if err == nil {
 			err = h.admit(r.Context(), s)
 		}
+		// Only Sonoryx's own answer counts: a login that timed out waiting for it
+		// neither clears nor adds failures.
+		outcome := passwordUnknown
+		switch {
+		case errors.Is(err, session.ErrServerPassword), errors.Is(err, session.ErrServerPasswordRequired):
+			outcome = passwordRefused
+		case err == nil && s.Core.Snapshot().ConnectionStatus == clientcore.ConnectionConnected:
+			outcome = passwordAccepted
+		}
+		h.passwords.finish(host, time.Now(), outcome)
 	} else {
 		if request.Nickname != "" || request.Password != "" {
 			fail(w, http.StatusBadRequest, "Укажите аккаунт и код доступа")
@@ -237,6 +268,9 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		setCookie(w, browserCookieName, browserToken, time.Now().AddDate(1, 0, 0), 0)
 	}
 	switch {
+	case errors.Is(err, context.Canceled):
+		// The page left before Sonoryx answered; nobody reads this reply.
+		return
 	case errors.Is(err, session.ErrNickname), errors.Is(err, session.ErrServerPasswordFormat):
 		fail(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, session.ErrServerPassword), errors.Is(err, session.ErrServerPasswordRequired):
@@ -263,19 +297,18 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 
 // admit waits briefly for Sonoryx to accept the new session. A refused server
 // password closes the session before any cookie is issued, so the page stays
-// on the login form with the reason.
+// on the login form with the reason. A page that leaves before the answer
+// gets no cookie either, so its session is closed and its slot freed.
 func (h *handler) admit(ctx context.Context, s *session.Session) error {
 	wait, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	err := s.AwaitAdmission(wait)
-	if err == nil {
-		return nil
+	if err == nil && ctx.Err() != nil {
+		h.sessions.Abandon(s)
+		return context.Canceled
 	}
-	s.Logout()
-	h.sessions.Refused(s)
-	select {
-	case <-s.Done():
-	case <-time.After(3 * time.Second):
+	if err != nil {
+		h.sessions.Refused(s)
 	}
 	return err
 }

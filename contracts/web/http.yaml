@@ -45,6 +45,11 @@ paths:
         the desktop client does: Sonoryx checks it. The gateway waits up to seven
         seconds for the first admission and answers 401 when Sonoryx refuses the
         password; the identity cookie is still issued so a retry reuses the identity.
+        After three refused passwords a client address (IPv6: its /64) waits 30 s,
+        doubled on each further refusal up to 15 min; once the gateway-wide allowance
+        of about ten refused passwords a minute is spent, addresses that already failed
+        wait 30 s. One password per address is checked at a time. A page that leaves
+        before the answer gets no session.
         Invite mode connects with the operator's serverPasswordEnv. Otherwise Sonoryx
         connects asynchronously. Open /api/events for connection status.
       parameters:
@@ -91,6 +96,17 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: The account already has a session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: >-
+            Too many sign-in attempts from the address or the gateway, or, in nickname
+            mode, too many refused server passwords; Retry-After then gives the wait in seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema:
@@ -403,7 +419,9 @@ paths:
     post:
       operationId: playMessageCue
       summary: Play the incoming message cue
-      description: The page reports a new message from someone else, as the desktop chat store does.
+      description: >-
+        The page reports a new message from someone else, as the desktop chat store does.
+        Cues less than one second apart play once.
       security: [{ webSession: [] }]
       parameters:
         - $ref: '#/components/parameters/Origin'

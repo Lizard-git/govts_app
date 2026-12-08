@@ -66,6 +66,7 @@ func (h *handler) stats(w http.ResponseWriter, r *http.Request) {
 		Voice: voiceStatsView{
 			Incoming: voiceDirectionView{Known: voice.RemoteKnown, Desired: voice.Remote.DesiredFrames, Allowed: voice.Remote.AllowedFrames, Actual: voice.RemoteActual,
 				Reason: voice.Remote.Reason, Limited: voice.RemoteLimited, Restored: voice.Incoming.Restored, Late: voice.Incoming.Late, PLC: voice.Incoming.PLC},
+			// Loss concealment runs only on received audio, so the outgoing direction has no PLC count (as on desktop).
 			Outgoing: voiceDirectionView{Known: status == "connected", Desired: voice.Local.DesiredFrames, Allowed: voice.Local.AllowedFrames, Actual: voice.Actual,
 				Reason: voice.Local.Reason, Limited: voice.Limited, Restored: voice.Outgoing.Restored, Late: voice.Outgoing.Late},
 		},
