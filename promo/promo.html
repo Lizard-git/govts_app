@@ -87,7 +87,7 @@ Browser React UI ── HTTPS / WebSocket / WebRTC ── webgateway ───�
    └─ voice.ServeUDP (цикл приёма) ── Hub (сессии, каналы, ревизия) ── persist (SQLite)
        └─ очередь голосовых пакетов ── горутина рассылки ── общий UDP-сокет</pre>
 <p>Граница: <b>VoicePacket</b> — логический пакет; <b>DatagramCodec</b> превращает его в байты провода (шифрует/расшифровывает) с учётом направления и <code>KeyOwnerID</code>.</p>
-<p>Desktop backend и CLI сборки используют Wails <code>v3.1.0</code>: версия закреплена в <code>go.mod</code>, <code>package.json</code>, <code>Taskfile.yml</code> и командах dev-режима <code>build/config.yml</code>; контрольные суммы Go-модуля хранятся в <code>go.sum</code>. Задача <code>version:prepare</code> создаёт <code>build/config.generated.yml</code> из этого шаблона перед запуском dev-режима.</p>
+<p>Desktop backend и CLI сборки используют Wails <code>v3.1.0</code>: версия закреплена в <code>go.mod</code>, <code>package.json</code>, <code>Taskfile.yml</code> и командах dev-режима <code>build/config.yml</code>; контрольные суммы Go-модуля хранятся в <code>go.sum</code>. Задача <code>version:prepare</code> создаёт <code>build/config.generated.yml</code> из этого шаблона перед запуском dev-режима, а также <code>build/windows/info.generated.json</code> из <code>build/windows/info.json</code>: это блок Windows VERSIONINFO (CompanyName, ProductName, FileVersion = <code>apps.desktop</code> из <code>version/version.json</code>, OriginalFilename <code>SRX64.exe</code>), который <code>wails3 generate syso -info</code> встраивает в ресурсы exe вместе с иконкой и манифестом.</p>
 
 </section>
 <section id="packet"><h2><span class="n">02</span>Логический пакет <code>VoicePacket</code></h2>

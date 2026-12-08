@@ -11,6 +11,7 @@
 build/windows/icon.ico
 build/windows/icon.icns
 build/config.generated.yml
+build/windows/info.generated.json
 bin/
 dist/
 coverage/
