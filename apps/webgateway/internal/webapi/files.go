@@ -52,7 +52,7 @@ func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	_ = http.NewResponseController(w).SetWriteDeadline(s.Expires())
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	for _, header := range []string{"Accept-Ranges", "Content-Disposition", "Content-Length", "Content-Range", "ETag", "Last-Modified"} {
 		if value := response.Header.Get(header); value != "" {
 			w.Header().Set(header, value)

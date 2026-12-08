@@ -26,7 +26,6 @@ type Session struct {
 	manager        *Manager
 	ctx            context.Context
 	cancel         context.CancelFunc
-	expires        time.Time
 	account, token string
 
 	audioMu     sync.Mutex
@@ -58,7 +57,6 @@ type Session struct {
 }
 
 func (s *Session) Context() context.Context { return s.ctx }
-func (s *Session) Expires() time.Time       { return s.expires }
 func (s *Session) Logout()                  { s.cancel() }
 
 // Done is closed once the session has released its Sonoryx connection and

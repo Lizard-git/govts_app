@@ -115,7 +115,7 @@ export type ServerEvent = Snapshot | { type: "events"; events: ClientEvent[] } |
 export type Send = (command: Command) => Promise<ChatPage | undefined>;
 
 export interface WebSession {
-  expiresAt: string;
+  expiresAt: string | null;
   iceServers: RTCIceServer[];
 }
 

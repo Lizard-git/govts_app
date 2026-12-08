@@ -109,7 +109,7 @@ type problem struct {
 	Error string `json:"error"`
 }
 type sessionView struct {
-	ExpiresAt time.Time          `json:"expiresAt"`
+	ExpiresAt *time.Time         `json:"expiresAt"`
 	ICE       []webrtc.ICEServer `json:"iceServers"`
 }
 
@@ -145,12 +145,12 @@ func (h *handler) require(w http.ResponseWriter, r *http.Request) *session.Sessi
 	}
 	return s
 }
-func (h *handler) view(s *session.Session) sessionView {
-	return sessionView{ExpiresAt: s.Expires(), ICE: append([]webrtc.ICEServer{}, h.cfg.ICE...)}
+func (h *handler) view() sessionView {
+	return sessionView{ICE: append([]webrtc.ICEServer{}, h.cfg.ICE...)}
 }
 func (h *handler) current(w http.ResponseWriter, r *http.Request) {
 	if s := h.require(w, r); s != nil {
-		jsonReply(w, http.StatusOK, h.view(s))
+		jsonReply(w, http.StatusOK, h.view())
 	}
 }
 func (h *handler) allowLogin(remote string) bool {
@@ -208,7 +208,6 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 1024, &request) {
 		return
 	}
-	var s *session.Session
 	var token, browserToken string
 	var err error
 	if h.cfg.LoginMode == "nickname" {
@@ -220,6 +219,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		if cookie, cookieErr := r.Cookie(browserCookieName); cookieErr == nil {
 			previous = cookie.Value
 		}
+		var s *session.Session
 		s, token, browserToken, err = h.sessions.LoginNickname(request.Nickname, request.Password, previous)
 		if err == nil {
 			err = h.admit(r.Context(), s)
@@ -229,7 +229,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "Укажите аккаунт и код доступа")
 			return
 		}
-		s, token, err = h.sessions.Login(request.Account, request.AccessCode)
+		_, token, err = h.sessions.Login(request.Account, request.AccessCode)
 	}
 	// A browser identity created for a refused password is kept, so the next
 	// attempt does not spend the gateway's budget of new identities again.
@@ -256,8 +256,8 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		if browserToken != "" {
 			setCookie(w, browserCookieName, browserToken, time.Now().AddDate(1, 0, 0), 0)
 		}
-		setCookie(w, cookieName, token, s.Expires(), 0)
-		jsonReply(w, http.StatusCreated, h.view(s))
+		setCookie(w, cookieName, token, time.Time{}, 0)
+		jsonReply(w, http.StatusCreated, h.view())
 	}
 }
 
