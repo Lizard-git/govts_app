@@ -129,13 +129,12 @@ func (m *Manager) open(a Account, fresh bool) (*Session, string, error) {
 			return nil, "", err
 		}
 	}
-	expires := now.Add(m.cfg.SessionTTL)
-	ctx, cancel := context.WithDeadline(context.Background(), expires)
+	ctx, cancel := context.WithCancel(context.Background())
 	bridge := webrtcaudio.NewBridge()
 	core := clientcore.New(clientcore.Options{Audio: bridge, IdentityPath: a.identityPath, PinsPath: m.pinsPath})
 	s := &Session{
 		Core: core, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
-		expires: expires, account: a.ID, token: NewToken(),
+		account: a.ID, token: NewToken(),
 		audioPath: a.identityPath + ".settings.json", volumeScope: hex.EncodeToString(m.cfg.Pin),
 	}
 	s.loadAudioProfile()

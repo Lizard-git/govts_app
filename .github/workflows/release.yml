@@ -33,7 +33,7 @@ jobs:
       - name: Check release version and render Wails configuration
         shell: pwsh
         run: |
-          go run ./cmd/release-version -tag "$env:GITHUB_REF_NAME" -wails-config build/config.yml
+          go run ./cmd/release-version -tag "$env:GITHUB_REF_NAME" -wails-config build/config.yml -windows-info build/windows/info.json
           if ($LASTEXITCODE -ne 0) { throw 'release version validation failed' }
 
       - name: Set up Node.js
@@ -57,7 +57,7 @@ jobs:
       - name: Build Windows desktop client
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate syso -arch amd64 -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -out apps/desktop/rsrc_windows_amd64.syso
+          go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate syso -arch amd64 -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.generated.json -out apps/desktop/rsrc_windows_amd64.syso
           if ($LASTEXITCODE -ne 0) { throw 'windows resource generation failed' }
           go build -tags production -trimpath -ldflags="-w -s -H windowsgui" -o dist/SRX64.exe ./apps/desktop
           if ($LASTEXITCODE -ne 0) { throw 'desktop build failed' }

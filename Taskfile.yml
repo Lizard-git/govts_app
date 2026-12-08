@@ -13,7 +13,7 @@ tasks:
   version:prepare:
     internal: true
     cmds:
-      - go run ./cmd/release-version -wails-config build/config.yml
+      - go run ./cmd/release-version -wails-config build/config.yml -windows-info build/windows/info.json
 
   bindings:
     desc: Generate type-safe Wails bindings for the desktop service
@@ -46,7 +46,7 @@ tasks:
     internal: true
     platforms: [windows]
     cmds:
-      - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate syso -arch {{ARCH}} -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -out apps/desktop/rsrc_windows_{{ARCH}}.syso
+      - cmd: go run github.com/wailsapp/wails/v3/cmd/wails3@{{.WAILS_VERSION}} generate syso -arch {{ARCH}} -icon build/windows/sonoryx-app-icon.ico -manifest build/windows/wails.exe.manifest -info build/windows/info.generated.json -out apps/desktop/rsrc_windows_{{ARCH}}.syso
 
   build:dev:
     desc: Build the desktop backend for Wails development mode
