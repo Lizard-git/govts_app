@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { answerOffer, messageFor } from "../api/http";
 import { waitForICE } from "../api/webrtc";
 import type { Send } from "../api/types";
+import type { WebMessages } from "../i18n/web";
 
 type VoiceStatus = "waiting" | "connecting" | "connected" | "offline";
 type MicStatus = "off" | "requesting" | "ready" | "unavailable";
 
 export function useVoice(online: boolean, connection: number, iceServers: RTCIceServer[], muted: boolean, deafened: boolean, send: Send,
-  captureDevice: string, playbackDevice: string) {
+  captureDevice: string, playbackDevice: string, text: WebMessages["voice"]) {
+  const words = useRef(text);
+  words.current = text;
   const audio = useRef<HTMLAudioElement>(null);
   const negotiatedTrack = useRef<MediaStreamTrack>();
   const microphone = useRef<MediaStreamTrack>();
@@ -50,7 +53,7 @@ export function useVoice(online: boolean, connection: number, iceServers: RTCIce
     if (!element?.setSinkId) return;
     let active = true;
     void element.setSinkId(playbackDevice).catch(() => {
-      if (active) setDeviceNote("Браузер не разрешил выбрать это устройство вывода");
+      if (active) setDeviceNote(words.current.outputDenied);
     });
     return () => { active = false; };
   }, [playbackDevice]);
@@ -68,7 +71,7 @@ export function useVoice(online: boolean, connection: number, iceServers: RTCIce
     let timeout = 0;
     let peer: RTCPeerConnection | undefined;
     let retryTimer = 0;
-    let timeoutMessage = "Браузер не успел подготовить голосовое соединение";
+    let timeoutMessage = words.current.timeout;
 
     const negotiate = async () => {
       peer = new RTCPeerConnection({ iceServers });
@@ -102,7 +105,7 @@ export function useVoice(online: boolean, connection: number, iceServers: RTCIce
       const offer = await current.createOffer();
       await current.setLocalDescription(offer);
       await waitForICE(current, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]));
-      timeoutMessage = "Шлюз не ответил на запрос подключения голоса";
+      timeoutMessage = words.current.gatewayTimeout;
       const answer = await answerOffer(current.localDescription!.toJSON(),
         AbortSignal.any([controller.signal, AbortSignal.timeout(11000)]));
       if (controller.signal.aborted) return;
@@ -110,7 +113,7 @@ export function useVoice(online: boolean, connection: number, iceServers: RTCIce
       timeout = window.setTimeout(() => {
         if (current.connectionState !== "connected") {
           setStatus("offline");
-          setError("Голосовое соединение не установилось");
+          setError(words.current.notEstablished);
           setRetry((value) => value + 1);
         }
       }, 12000);
@@ -158,14 +161,14 @@ export function useVoice(online: boolean, connection: number, iceServers: RTCIce
           track.onended = () => {
             microphone.current = undefined;
             setMic("unavailable");
-            setDeviceNote("Микрофон отключён. Прослушивание и чат доступны");
+            setDeviceNote(words.current.micEnded);
             void send({ type: "mute", value: true }).catch(() => undefined);
           };
           setMic("ready");
         } catch {
           if (lifetime.current) {
             setMic("unavailable");
-            setDeviceNote("Нет доступа к микрофону. Прослушивание и чат доступны");
+            setDeviceNote(words.current.micDenied);
           }
           return;
         }

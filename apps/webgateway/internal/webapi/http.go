@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -56,6 +57,9 @@ func New(cfg config.Config, sessions *session.Manager) http.Handler {
 	mux.HandleFunc("GET /api/audio", h.getAudio)
 	mux.HandleFunc("POST /api/audio", h.updateAudio)
 	mux.HandleFunc("POST /api/audio/announcement-preview", h.previewAnnouncements)
+	mux.HandleFunc("POST /api/audio/sound-preview", h.previewSounds)
+	mux.HandleFunc("POST /api/audio/message-cue", h.messageCue)
+	mux.HandleFunc("GET /api/stats", h.stats)
 	mux.HandleFunc("POST /api/admin", h.admin)
 	mux.HandleFunc("GET /api/admin/files", h.adminFiles)
 	mux.HandleFunc("POST /api/admin/files", h.adminFiles)
@@ -78,7 +82,9 @@ func New(cfg config.Config, sessions *session.Manager) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self' wss://"+strings.TrimPrefix(cfg.Origin, "https://")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		// data: images are the inline SVGs of the shared desktop stylesheets (field
+		// chevrons, stage fog masks); they cannot run script.
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' wss://"+strings.TrimPrefix(cfg.Origin, "https://")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		displayCapture := "()"
 		if cfg.MediaFingerprint != "" {
 			displayCapture = "(self)"
@@ -195,6 +201,7 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var request struct {
 		Nickname   string `json:"nickname"`
+		Password   string `json:"password"`
 		Account    string `json:"account"`
 		AccessCode string `json:"accessCode"`
 	}
@@ -213,17 +220,27 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		if cookie, cookieErr := r.Cookie(browserCookieName); cookieErr == nil {
 			previous = cookie.Value
 		}
-		s, token, browserToken, err = h.sessions.LoginNickname(request.Nickname, previous)
+		s, token, browserToken, err = h.sessions.LoginNickname(request.Nickname, request.Password, previous)
+		if err == nil {
+			err = h.admit(r.Context(), s)
+		}
 	} else {
-		if request.Nickname != "" {
+		if request.Nickname != "" || request.Password != "" {
 			fail(w, http.StatusBadRequest, "Укажите аккаунт и код доступа")
 			return
 		}
 		s, token, err = h.sessions.Login(request.Account, request.AccessCode)
 	}
+	// A browser identity created for a refused password is kept, so the next
+	// attempt does not spend the gateway's budget of new identities again.
+	if err != nil && browserToken != "" {
+		setCookie(w, browserCookieName, browserToken, time.Now().AddDate(1, 0, 0), 0)
+	}
 	switch {
-	case errors.Is(err, session.ErrNickname):
+	case errors.Is(err, session.ErrNickname), errors.Is(err, session.ErrServerPasswordFormat):
 		fail(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, session.ErrServerPassword), errors.Is(err, session.ErrServerPasswordRequired):
+		fail(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, session.ErrCredentials):
 		fail(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, session.ErrDuplicate):
@@ -243,6 +260,26 @@ func (h *handler) login(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, http.StatusCreated, h.view(s))
 	}
 }
+
+// admit waits briefly for Sonoryx to accept the new session. A refused server
+// password closes the session before any cookie is issued, so the page stays
+// on the login form with the reason.
+func (h *handler) admit(ctx context.Context, s *session.Session) error {
+	wait, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	err := s.AwaitAdmission(wait)
+	if err == nil {
+		return nil
+	}
+	s.Logout()
+	h.sessions.Refused(s)
+	select {
+	case <-s.Done():
+	case <-time.After(3 * time.Second):
+	}
+	return err
+}
+
 func setCookie(w http.ResponseWriter, name, value string, expires time.Time, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: expires, MaxAge: maxAge})
 }

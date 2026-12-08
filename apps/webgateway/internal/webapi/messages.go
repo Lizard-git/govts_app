@@ -53,6 +53,9 @@ type snapshot struct {
 	Status        string             `json:"status"`
 	Error         string             `json:"error,omitempty"`
 	ServerName    string             `json:"serverName"`
+	ServerVersion string             `json:"serverVersion"`
+	DefaultID     string             `json:"defaultChannelId"`
+	JoinLevel     uint16             `json:"joinLevel"`
 	Revision      string             `json:"revision"`
 	ChatRevision  string             `json:"chatRevision"`
 	SessionID     string             `json:"sessionId"`
@@ -90,7 +93,12 @@ func state(s *session.Session, kind string) snapshot {
 		status = "reconnecting"
 	}
 	result := snapshot{Type: kind, Status: status, Error: s.ConnectionError(), ServerName: view.ServerInfo.Name, Revision: decimal(view.Revision), ChatRevision: decimal(view.ChatRevision), SessionID: decimal(view.SessionID), UserID: signed(view.UserID), ChannelID: decimal(view.ChannelID), Muted: view.Muted, Deafened: view.Deafened, Channels: make([]channelView, 0, len(view.Channels)), Participants: make([]participantView, 0, len(view.Participants))}
+	result.ServerVersion, result.DefaultID = view.ServerInfo.Version, decimal(view.ServerInfo.DefaultChannelID)
 	result.CanAdmin = view.Permissions&(protocol.PrivilegeAdmin|protocol.PrivilegeOwner) != 0
+	if result.CanAdmin {
+		// The administration panel limits levels and channel thresholds to the viewer's own level.
+		result.JoinLevel = view.JoinLevel
+	}
 	result.IsOwner = view.Permissions&protocol.PrivilegeOwner != 0
 	result.CanKick = view.Permissions&protocol.PrivilegeKick != 0
 	result.CanBan = view.Permissions&protocol.PrivilegeBan != 0
@@ -306,6 +314,9 @@ func commandError(kind string, err error) string {
 	case errors.As(err, &rejection):
 		return rejection.Error()
 	case strings.HasPrefix(kind, "chat.") && errors.As(err, &serverError):
+		return serverError.Message
+	case kind == "wake" && errors.As(err, &serverError) && strings.HasPrefix(serverError.Message, "attention-locked"):
+		// The page counts down the server's wake lock, as the desktop does.
 		return serverError.Message
 	case errors.Is(err, clientcore.ErrNotConnected):
 		return "Связь с Sonoryx ещё не установлена"

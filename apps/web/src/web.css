@@ -1,0 +1,155 @@
+/*
+  Browser additions to the desktop stylesheets (apps/desktop/frontend/src/*.css),
+  which the web client loads unchanged so both clients look the same.
+  Only what a browser page needs and a desktop window does not lives here:
+  no window controls, page-level scrolling on phones, the in-page screen viewer
+  and the voice-link notices of the WebRTC leg.
+*/
+
+.app-shell { --window-controls-width: 0px; }
+.app-shell .status-bar { user-select: auto; }
+.app-shell.lobby-shell .lobby-bar { padding-right: var(--lobby-bar-inset); }
+
+/* The login fields share the desktop connection inputs. */
+.connection-page .connection-input input { width: 100%; min-width: 0; height: 100%; padding: 0 10px 0 32px; border: 0; border-radius: inherit; outline: none; color: var(--text); background: transparent; box-shadow: none; font-size: 0.8125rem; animation: none; }
+.connection-page .connection-input input:hover:not(:disabled), .connection-page .connection-input input:focus { border: 0; background: transparent; box-shadow: none; animation: none; }
+.connection-page .connection-remember small { color: var(--muted); font-size: .6875rem; }
+.web-server-card .recent-server { cursor: default; }
+.web-server-card .recent-server-connect { cursor: default; }
+.web-server-card .connection-server-guide p + p { margin-top: -4px; }
+.web-loading { display: grid; place-content: center; justify-items: center; gap: 14px; height: 100%; color: var(--muted); font-size: .8125rem; }
+.web-loading .connection-logo { width: 44px; height: 44px; animation: web-breathe 1.8s ease-in-out infinite alternate; }
+@keyframes web-breathe { from { opacity: .55; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+:root[data-reduce-motion] .web-loading .connection-logo { animation: none; }
+
+/* The desktop field rule leaves out password inputs (server password form). */
+.settings-window input[type="password"] { min-height: 38px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--window); color: var(--text); box-shadow: none; font-size: .8125rem; width: 100%; }
+.settings-window input[type="password"]:focus { border-color: var(--menu-accent); background-color: var(--window); box-shadow: 0 0 0 2px color-mix(in srgb, var(--menu-accent) 14%, transparent); animation: none; }
+
+/* Title bar notices: the browser's own links to the gateway. */
+.server-titlebar .sync-pill { height: 22px; padding: 3px 9px; }
+.server-titlebar .sync-pill.web-voice-issue { color: var(--danger-text); border-color: var(--danger-line); background: var(--danger-soft); }
+.server-titlebar .sync-pill button { margin-left: 4px; padding: 0 6px; border: 0; border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 14%, transparent); font-size: inherit; cursor: pointer; }
+.server-titlebar .web-sign-out { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); background: transparent; font-size: .6875rem; cursor: pointer; }
+.server-titlebar .web-sign-out:hover { color: var(--text); background: var(--card-strong); }
+.server-titlebar .web-sign-out svg { width: 13px; height: 13px; }
+.server-titlebar .locale-header { height: 22px; background: transparent; border-color: transparent; }
+.server-titlebar .locale-header button { height: 18px; }
+
+/* The playback the browser blocks until a click: an extra control in the island. */
+.server-shell .audio-control-island .voice-control.web-play { --control-hue: var(--warning); color: var(--warning); border-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--card)); animation: web-attention 1.2s ease-in-out infinite alternate; }
+@keyframes web-attention { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warning) 30%, transparent); } to { box-shadow: 0 0 0 5px color-mix(in srgb, var(--warning) 0%, transparent); } }
+:root[data-reduce-motion] .web-play { animation: none; }
+
+/* In-page screen viewer: the desktop opens a separate window instead. */
+.web-screen-stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; min-width: 0; min-height: 0; }
+.web-screen-viewer { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; border-radius: 18px; background: var(--window); }
+.web-screen-viewer .screen-viewer-toolbar { border-bottom: 0; border-radius: 0; }
+.web-screen-viewer .screen-viewer-toolbar select { width: auto; max-width: min(40%, 220px); min-height: 34px; padding: 6px 34px 6px 10px; font-size: .75rem; }
+.web-screen-viewer .screen-viewer-toolbar button { display: grid; place-items: center; width: 34px; padding: 0; }
+.web-screen-viewer .screen-viewer-toolbar button svg { width: 16px; height: 16px; }
+.web-screen-media { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; background: #000; }
+.web-screen-media video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.web-screen-media .connection-progress-dot { display: inline-block; margin-right: 8px; animation: web-breathe .9s ease-in-out infinite alternate; }
+.web-screen-loading { display: flex; align-items: center; color: #ccc; font-size: .8125rem; }
+.web-screen-notice { position: absolute; top: 10px; left: 10px; padding: 6px 10px; border-radius: 8px; color: var(--danger-text); background: var(--card); font-size: .75rem; }
+.web-screen-viewer:fullscreen { width: 100%; height: 100%; border-radius: 0; }
+.web-screen-stage .participants-strip { display: flex; gap: 8px; height: auto; padding: 4px 2px; overflow-x: auto; justify-content: safe center; }
+.web-screen-stage .stage-participant { flex: 0 0 132px; width: 132px; min-height: 0; padding: 10px 8px; gap: 5px; border-radius: 14px; }
+.web-screen-stage .stage-avatar-wrap, .web-screen-stage .stage-participant .stage-avatar { width: 40px; height: 40px; font-size: 1rem; }
+.web-screen-stage .stage-state-badge { width: 20px; height: 20px; }
+.web-screen-stage .stage-state-badge svg { width: 12px; height: 12px; }
+.server-shell .stage-screen-preview video { width: 100%; height: 74px; object-fit: contain; background: var(--window); }
+
+/* Phones and narrow windows. The lobby scrolls as a page; the workspace becomes
+   a pager (components/MobilePager.tsx): channels, voice stage, chat and
+   settings slide side by side above a bottom dock with the voice controls and
+   section tabs. --web-page is the current page index, --web-swipe the live
+   finger offset. */
+@media (max-width: 760px) {
+  html, body, #root { height: auto; min-height: 100%; overflow: auto; }
+  .app-shell.lobby-shell { height: auto; min-height: 100dvh; }
+  .lobby-shell .main-area { height: auto; overflow: visible; }
+  .connection-page { height: auto; overflow: visible; }
+  .connection-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .connection-hero { container-type: inline-size; }
+  .connection-content { padding: 24px 18px; overflow: visible; }
+  .connection-hero h1 { font-size: 1.75rem; }
+  .connection-features { flex-direction: column; gap: 12px; }
+  .connection-tail::before { flex-basis: 16px; }
+
+  .app-shell.server-shell { height: 100dvh; min-height: 0; overflow: hidden; }
+  .server-shell .server-main { height: 100%; grid-template-rows: var(--window-titlebar-height) 0 minmax(0, 1fr) auto; overflow: hidden; }
+  .server-shell .server-titlebar { padding-inline: 12px; gap: 6px; overflow: hidden; }
+  .server-shell .server-titlebar .app-brand { min-width: 0; }
+  .server-shell .server-titlebar .app-brand strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .server-shell .server-titlebar .sync-pill { flex-shrink: 0; }
+  .server-shell .channels-page { height: 100%; padding: 0; overflow: hidden; }
+
+  .server-shell .channels-layout.web-pager { display: grid; grid-template-columns: repeat(4, 100%); grid-template-rows: minmax(0, 1fr); gap: 0; height: 100%;
+    transform: translate3d(calc(var(--web-page, 1) * -100% + var(--web-swipe, 0px)), 0, 0); transition: transform .42s cubic-bezier(.22, .8, .2, 1); touch-action: pan-y; will-change: transform; }
+  .server-shell .channels-layout.web-pager.is-swiping { transition: none; }
+  .web-pager > .workspace-divider { display: none; }
+  .server-shell .web-pager > [data-mobile-page] { grid-row: 1; min-width: 0; min-height: 0; margin: 4px 8px 8px; transform-origin: 50% 40%;
+    transition: opacity .42s ease, transform .42s cubic-bezier(.22, .8, .2, 1), filter .42s ease; }
+  /* Pages beside the current one recede a little, so a slide reads as depth. */
+  .server-shell .web-pager > [data-mobile-page][inert] { opacity: .45; transform: scale(.94); filter: saturate(.7); }
+  .server-shell .web-pager.is-swiping > [data-mobile-page] { transition: none; }
+  .server-shell .web-pager > [data-mobile-page="channels"] { grid-column: 1; }
+  .server-shell .web-pager > [data-mobile-page="stage"] { grid-column: 2; }
+  .server-shell .web-pager > [data-mobile-page="chat"] { grid-column: 3; }
+  .server-shell .web-pager > [data-mobile-page="settings"] { grid-column: 4; }
+  .server-shell .web-pager .channel-content[hidden] { display: none; }
+
+  .server-shell .web-pager .channel-stage, .server-shell .web-pager .channel-stage.has-screen-stage { grid-template-rows: 64px minmax(0, 1fr); padding: 0 10px 10px; }
+  .server-shell .web-pager .channel-stage.connection-pending { grid-template-rows: minmax(0, 1fr) 78px; }
+  .server-shell .web-pager .participants-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 46px 6px 20px; }
+  .server-shell .web-pager .participants-strip[data-single="true"] { grid-template-columns: minmax(0, 200px); }
+  .server-shell .web-pager .web-screen-stage .participants-strip { padding: 4px 2px; }
+  .server-shell .web-pager .channel-content { padding: 10px 8px 8px; }
+  .server-shell .web-pager .channel-browser .workspace-server-header { padding-top: 14px; }
+
+  .web-mobile-settings { display: grid; }
+  .web-mobile-settings > .settings-window { width: 100%; height: 100%; grid-template-rows: minmax(0, 1fr); border-radius: 18px; box-shadow: none; }
+  .web-mobile-settings > .settings-window:has(.web-mobile-admin) { grid-template-rows: auto minmax(0, 1fr); gap: 8px; }
+  .web-mobile-admin { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); background: var(--card-strong); font-size: .8125rem; font-weight: 600; cursor: pointer; }
+  .web-mobile-admin svg { width: 16px; height: 16px; color: var(--accent); }
+
+  .web-mobile-dock { position: relative; z-index: 6; grid-row: 4; display: grid; gap: 6px; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: var(--card); box-shadow: 0 -12px 32px color-mix(in srgb, var(--shadow, #000) 16%, transparent); }
+  .server-shell .web-mobile-dock .audio-control-island { width: 100%; max-width: none; margin: 0; padding: 4px; gap: 4px; border-radius: 16px; animation: web-dock-in .35s cubic-bezier(.22, .8, .2, 1); }
+  .server-shell .web-mobile-dock .audio-control-island .voice-control,
+  .server-shell .web-mobile-dock .audio-control-island .voice-control:first-child { flex: 1 1 0; width: auto; min-width: 0; height: 44px; padding: 0; gap: 0; border-radius: 12px; transition: background-color .2s, color .2s, transform .15s; }
+  .server-shell .web-mobile-dock .audio-control-island .voice-control:active:not(:disabled) { transform: scale(.92); }
+  .server-shell .web-mobile-dock .audio-control-island .voice-control > span { display: none; }
+  .server-shell .web-mobile-dock .audio-control-island .voice-control svg { width: 19px; height: 19px; }
+  @keyframes web-dock-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+  .web-mobile-tabs { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .web-mobile-tab-indicator { position: absolute; inset: 0 auto 0 0; width: 25%; padding: 0 6px; transform: translateX(calc(var(--web-page, 1) * 100%)); transition: transform .42s cubic-bezier(.22, .8, .2, 1); pointer-events: none; }
+  .web-mobile-tab-indicator::before { content: ""; display: block; height: 100%; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .web-mobile-tab { position: relative; z-index: 1; display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 0; height: 50px; padding: 4px 2px; border: 0; border-radius: 14px; color: var(--muted); background: transparent; font-size: .6875rem; font-weight: 600; line-height: 1.1; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color .25s; }
+  .web-mobile-tab[aria-selected="true"] { color: var(--accent); }
+  .web-mobile-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .web-mobile-tab-icon { position: relative; display: grid; place-items: center; width: 24px; height: 22px; transition: transform .35s cubic-bezier(.3, 1.5, .5, 1); }
+  .web-mobile-tab[aria-selected="true"] .web-mobile-tab-icon { transform: translateY(-1px) scale(1.14); }
+  .web-mobile-tab-icon svg { width: 20px; height: 20px; }
+  .web-mobile-tab .count-badge { position: absolute; top: -5px; left: 14px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; color: var(--on-accent, #fff); background: var(--danger); font-size: .5625rem; font-weight: 700; animation: web-badge-in .3s cubic-bezier(.3, 1.6, .5, 1); }
+  .web-mobile-tab-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @keyframes web-badge-in { from { transform: scale(0); } to { transform: scale(1); } }
+
+  .settings-overlay { padding: 8px; }
+  .settings-window { height: 100%; }
+  .settings-shell .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settings-shell .settings-nav { flex-direction: row; gap: 4px; overflow-x: auto; height: auto; padding: 6px; scrollbar-width: none; }
+  .settings-shell .settings-nav h2 { display: none; }
+  .settings-shell .settings-nav button { flex: 0 0 auto; width: auto; padding-inline: 12px; border-radius: 12px; }
+  .settings-shell .settings-panel { padding: 18px 10px 10px 16px; }
+  .admin-accounts, .admin-channel-grid, .file-policy-grid, .file-admin-stats { grid-template-columns: minmax(0, 1fr); }
+  .server-titlebar .web-sign-out span { display: none; }
+}
+
+:root[data-reduce-motion] :is(.web-pager, .web-pager > [data-mobile-page], .web-mobile-tab-indicator, .web-mobile-tab-icon, .web-mobile-dock .audio-control-island, .web-mobile-tab .count-badge) { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.web-pager, .web-pager > [data-mobile-page], .web-mobile-tab-indicator, .web-mobile-tab-icon, .web-mobile-dock .audio-control-island, .web-mobile-tab .count-badge) { transition: none !important; animation: none !important; }
+}

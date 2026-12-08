@@ -16,6 +16,7 @@ import (
 	"golang.org/x/time/rate"
 	"uniclog.io/sonoryx/apps/webgateway/internal/config"
 	"uniclog.io/sonoryx/apps/webgateway/internal/webrtcaudio"
+	"uniclog.io/sonoryx/internal/auth"
 	"uniclog.io/sonoryx/internal/clientcore"
 	"uniclog.io/sonoryx/internal/identity"
 )
@@ -28,6 +29,10 @@ var (
 	ErrRate         = errors.New("Слишком много подключений. Повторите позже")
 	ErrExpired      = errors.New("Веб-сессия завершена. Войдите заново")
 	ErrSocketActive = errors.New("Эта веб-сессия уже открыта в другой вкладке")
+	// Sonoryx refused the server password typed on the login page.
+	ErrServerPassword         = errors.New("Неверный пароль сервера")
+	ErrServerPasswordRequired = errors.New("Для входа на сервер нужен пароль")
+	ErrServerPasswordFormat   = errors.New("Пароль сервера должен быть текстом длиной до 256 байт")
 )
 
 type Manager struct {
@@ -63,16 +68,23 @@ func (m *Manager) Login(accountID, credential string) (*Session, string, error) 
 		m.LoginFailures++
 		return nil, "", ErrCredentials
 	}
-	return m.open(a, false)
+	return m.open(a, false, m.cfg.Password)
 }
 
-func (m *Manager) LoginNickname(name, browserToken string) (*Session, string, string, error) {
+// LoginNickname opens a browser-identity session. The server password is the
+// one typed on the login page, as in the desktop client: Sonoryx checks it, so
+// a password-protected server stays closed to visitors who do not know it.
+func (m *Manager) LoginNickname(name, password, browserToken string) (*Session, string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	name = norm.NFKC.String(name)
 	if !validName(name) {
 		m.LoginFailures++
 		return nil, "", "", ErrNickname
+	}
+	if auth.ValidatePassword(password) != nil {
+		m.LoginFailures++
+		return nil, "", "", ErrServerPasswordFormat
 	}
 	account := m.browserAccount(name, browserToken)
 	var fresh bool
@@ -88,7 +100,7 @@ func (m *Manager) LoginNickname(name, browserToken string) (*Session, string, st
 		browserToken = NewToken()
 		account = m.browserAccount(name, browserToken)
 	}
-	s, token, err := m.open(account, fresh)
+	s, token, err := m.open(account, fresh, password)
 	return s, token, browserToken, err
 }
 
@@ -102,7 +114,7 @@ func (m *Manager) browserAccount(name, token string) Account {
 }
 
 // open is called with m.mu held.
-func (m *Manager) open(a Account, fresh bool) (*Session, string, error) {
+func (m *Manager) open(a Account, fresh bool, password string) (*Session, string, error) {
 	if m.closed {
 		return nil, "", ErrExpired
 	}
@@ -137,10 +149,11 @@ func (m *Manager) open(a Account, fresh bool) (*Session, string, error) {
 		Core: core, bridge: bridge, manager: m, ctx: ctx, cancel: cancel,
 		expires: expires, account: a.ID, token: NewToken(),
 		audioPath: a.identityPath + ".settings.json", volumeScope: hex.EncodeToString(m.cfg.Pin),
+		done: make(chan struct{}),
 	}
 	s.loadAudioProfile()
 	_ = core.SetMuted(true)
-	if err := core.Connect(clientcore.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: m.cfg.Password}); err != nil {
+	if err := core.Connect(clientcore.ConnectOptions{Server: m.cfg.Endpoint, Name: a.Name, Password: password}); err != nil {
 		cancel()
 		_ = core.Close(context.Background())
 		return nil, "", err
@@ -150,6 +163,15 @@ func (m *Manager) open(a Account, fresh bool) (*Session, string, error) {
 	s.scheduleIdle(now.Add(m.cfg.ReconnectGrace))
 	m.workers.Go(s.run)
 	return s, s.token, nil
+}
+
+// Refused counts a login that Sonoryx turned down and lets the same account
+// try again at once: the per-address login limit still applies.
+func (m *Manager) Refused(s *Session) {
+	m.mu.Lock()
+	m.LoginFailures++
+	delete(m.lastLogin, s.account)
+	m.mu.Unlock()
 }
 
 func (m *Manager) Lookup(token string) *Session {

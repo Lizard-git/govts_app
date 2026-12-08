@@ -38,6 +38,9 @@ type AudioSettings struct {
 	AnnounceLanguage string `json:"announceLanguage"`
 	CueJoin          bool   `json:"cueJoin"`
 	CueLeave         bool   `json:"cueLeave"`
+	// SoundCues switches the button cues (microphone, speaker, away, message,
+	// screen, channel), keyed by soundprefs cue ID; a missing cue plays.
+	SoundCues map[string]bool `json:"soundCues,omitempty"`
 }
 
 type AudioChange struct {
@@ -67,9 +70,20 @@ func audioSnapshot(core *clientcore.App) AudioSettings {
 		SoundPack: view.SoundPack, MuteOnAway: view.MuteOnAway, DeafenOnAway: view.DeafenOnAway,
 		AnnounceJoin: announce.Join, AnnounceLeave: announce.Leave, AnnounceAway: announce.Away, AnnounceReturned: announce.Returned,
 		AnnounceVoice: announce.Voice, AnnounceLanguage: announce.Language,
-		CueJoin:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserJoin),
-		CueLeave: soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
+		CueJoin:   soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserJoin),
+		CueLeave:  soundprefs.SoundCueEnabled(view.SoundCues, soundprefs.CueUserLeave),
+		SoundCues: buttonCues(view.SoundCues),
 	}
+}
+
+func buttonCues(cues map[string]bool) map[string]bool {
+	result := make(map[string]bool, len(soundprefs.ButtonCues))
+	for _, id := range soundprefs.ButtonCues {
+		if id != soundprefs.CueUserJoin && id != soundprefs.CueUserLeave {
+			result[id] = soundprefs.SoundCueEnabled(cues, id)
+		}
+	}
+	return result
 }
 
 func (settings AudioSettings) apply(core *clientcore.App) error {
@@ -77,7 +91,13 @@ func (settings AudioSettings) apply(core *clientcore.App) error {
 	core.SetVADEnabled(settings.VAD)
 	core.SetMuteOnAway(settings.MuteOnAway)
 	core.SetDeafenOnAway(settings.DeafenOnAway)
-	return errors.Join(
+	var cues error
+	for id, enabled := range settings.SoundCues {
+		if soundprefs.KnownCue(id) && id != soundprefs.CueUserJoin && id != soundprefs.CueUserLeave {
+			cues = errors.Join(cues, core.SetSoundCue(id, enabled))
+		}
+	}
+	return errors.Join(cues,
 		core.SetMicrophoneGain(settings.Gain), core.SetRNNoiseSensitivity(settings.NoiseSensitivity),
 		core.SetVADMode(settings.VADMode), core.SetVADSensitivity(settings.VADSensitivity),
 		core.SetSoundVolume(settings.SoundVolume), core.SetSoundPack(settings.SoundPack),
@@ -210,6 +230,12 @@ func (s *Session) saveAudioProfile(profile audioProfile) error {
 }
 
 func (change AudioChange) apply(core *clientcore.App) error {
+	if change.Name == "soundCue" {
+		if change.Enabled == nil || change.Number != nil || !soundprefs.KnownCue(change.Choice) {
+			return ErrInvalidAudioSetting
+		}
+		return core.SetSoundCue(change.Choice, *change.Enabled)
+	}
 	switch {
 	case change.Number != nil && change.Enabled == nil && change.Choice == "":
 		switch change.Name {
@@ -287,6 +313,27 @@ func (s *Session) PreviewAnnouncements() error {
 	go func() {
 		defer cancel()
 		s.Core.PlayAnnouncementPreviewInSession(ctx)
+	}()
+	return nil
+}
+
+// PreviewSounds plays every cue of the selected sound pack through the
+// session's audio. It shares the running preview with the announcements.
+func (s *Session) PreviewSounds() error {
+	if s.ctx.Err() != nil {
+		return ErrExpired
+	}
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.previewMu.Lock()
+	if s.previewCancel != nil {
+		s.previewCancel()
+	}
+	s.previewCancel = cancel
+	s.previewMu.Unlock()
+	pack, _ := s.Core.SoundPreviewSettings()
+	go func() {
+		defer cancel()
+		s.Core.PlaySoundPreviewInSession(ctx, pack)
 	}()
 	return nil
 }
