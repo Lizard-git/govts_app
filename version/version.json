@@ -1,9 +1,9 @@
 {
   "apps": {
-    "desktop": "0.16.1",
+    "desktop": "0.16.2",
     "server": "0.8.0",
-    "webgateway": "0.1.0",
-    "web": "0.1.2"
+    "webgateway": "0.2.0",
+    "web": "0.2.0"
   },
   "minServerVersion": "0.8.0"
 }
